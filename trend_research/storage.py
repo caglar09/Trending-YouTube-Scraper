@@ -78,6 +78,13 @@ region_catalog = Table("region_catalog", metadata,
     Column("name", String(150), nullable=False),
     Column("verified_at", Integer))
 
+global_worker = Table("global_worker", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("schedule", JSON, nullable=False),
+    Column("regions", JSON, nullable=False),
+    Column("enabled", Boolean, nullable=False),
+    Column("version", Integer, nullable=False))
+
 
 class Store:
     def __init__(self, settings):

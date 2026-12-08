@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from .storage import region_catalog, worker_jobs
+from .storage import region_catalog, worker_jobs, global_worker
 from .providers import YouTube
 
 log = logging.getLogger(__name__)
@@ -25,6 +25,10 @@ def available_regions(store):
     return tuple(dict.fromkeys((*store.settings.countries, *codes)))
 
 
+def country_job_id(code):
+    return str(uuid5(NAMESPACE_URL, "trend-observatory:country-chart:"+code))
+
+
 def seed(store, regions=None, verified=False):
     if not store.settings.country_presets:
         return 0
@@ -33,10 +37,9 @@ def seed(store, regions=None, verified=False):
     ins = sqlite_insert if store.engine.dialect.name == "sqlite" else pg_insert
     added = 0
     with store.engine.begin() as c:
-        # Do not create a duplicate for an existing active or archived custom scope.
-        existing = {row["scope"]["region"] for row in c.execute(select(worker_jobs.c.scope)).mappings()
-                    if row["scope"].get("source") == "youtube" and row["scope"].get("kind") == "chart"
-                    and row["scope"].get("category") == "0"}
+        c.execute(ins(global_worker).values(id=1, schedule={"mode":"daily","daily_time":"09:00",
+            "timezone":"Europe/Istanbul","interval_minutes":1440}, regions=[], enabled=False, version=1)
+            .on_conflict_do_nothing(index_elements=["id"]))
         for code, name in sorted(regions.items()):
             if not re.fullmatch("[A-Z]{2}", code):
                 continue
@@ -46,19 +49,7 @@ def seed(store, regions=None, verified=False):
                     set_={"name":str(name)[:150],"verified_at":stamp})
             else:
                 statement = statement.on_conflict_do_nothing(index_elements=["code"])
-            c.execute(statement)
-            if code in existing:
-                continue
-            # Stable ID prevents re-creation after deletion and races across restarts.
-            job_id = str(uuid5(NAMESPACE_URL, "trend-observatory:country-chart:"+code))
-            minute = int(uuid5(NAMESPACE_URL, "trend-observatory:schedule:"+code).hex[:8],16) % 1440
-            schedule = {"mode":"daily","daily_time":f"{minute//60:02}:{minute%60:02}",
-                        "timezone":"Europe/Istanbul","interval_minutes":1440}
-            result = c.execute(ins(worker_jobs).values(id=job_id,name="YouTube · "+code,
-                scope={"source":"youtube","region":code,"kind":"chart","category":"0","query":""},
-                schedule=schedule,enabled=False,archived=False,queued=False,next_run_at=None,
-                active_run_id=None,version=1,created_at=stamp,updated_at=stamp)
-                .on_conflict_do_nothing(index_elements=["id"]))
+            result = c.execute(statement)
             added += result.rowcount
     return added
 
