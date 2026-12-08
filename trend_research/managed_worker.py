@@ -257,7 +257,7 @@ class JobStore:
 
 
 def validate_scope(settings, scope, store=None):
-    if scope.region not in (available_regions(store) if store else settings.countries):
+    if scope.region not in (available_regions(store,scope.source) if store else settings.countries):
         raise HTTPException(422, "Choose a country in configured COUNTRIES")
     if scope.source == "youtube" and not settings.api_key:
         raise HTTPException(503, "YouTube API key is not configured")
