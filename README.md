@@ -109,7 +109,7 @@ Default Compose binds REST to localhost and shares a persistent SQLite volume. I
 The independent frontend is in `web/` (React 19, Vite and Material UI; no browser-side provider API key). Its Nginx reverse proxy calls the existing FastAPI service, which uses the same database as the collector and MCP. No database migration is needed.
 
 ```bash
-git switch feat/session-auth-country-workers
+git switch feat/provider-global-workers
 cp .env.example .env  # only if you do not already have .env
 # Set YOUTUBE_API_KEY, WEB_AUTH_USER and WEB_AUTH_PASSWORD in .env.
 # Generate a strong password:
@@ -148,7 +148,7 @@ API: GET/POST /v1/workers, PUT/DELETE /v1/workers/{id}, POST /v1/workers/{id}/ac
 ## Coolify deployment (production)
 
 1. Create a Git-based **Docker Compose** application in Coolify, repository `caglar09/Trending-YouTube-Scraper`.
-2. Select branch `feat/session-auth-country-workers` for the integrated preview (switch to `master` after the stacked PRs are merged). Base Directory `/`, Docker Compose Location `/compose.coolify.yaml`.
+2. Select branch `feat/provider-global-workers` for the integrated preview (switch to `master` after the stacked PRs are merged). Base Directory `/`, Docker Compose Location `/compose.coolify.yaml`.
 3. Set runtime environment variables: `YOUTUBE_API_KEY` (optional if only Google Trends is used), `WEB_AUTH_USER` (default admin), `WEB_AUTH_PASSWORD` (strong password, minimum 12 characters). Optionally override COUNTRIES and database settings. No committed .env file is needed.
 4. Assign a single HTTPS domain to the **web** service, with internal port 8080 (e.g. `https://trends.example.com:8080` in Coolify). Do not assign domains to api or worker. Nginx reverse proxies /api using service DNS; API keys are never embedded in the Vite bundle. The production stack publishes no host ports.
 5. Confirm the named `research-data` volume persists across deploys. SQLite is the default; for an external PostgreSQL instance, set the same DATABASE_URL for both backend services. Back up storage before changing volume names or migration strategy.
