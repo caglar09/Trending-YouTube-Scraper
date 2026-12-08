@@ -7,18 +7,35 @@ services:
     volumes:
       - research-data:/app/data
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 15s
+      timeout: 7s
+      retries: 5
   web:
     build: ./web
+    environment:
+      WEB_AUTH_USER: ${WEB_AUTH_USER:-admin}
+      WEB_AUTH_PASSWORD: ${WEB_AUTH_PASSWORD:-}
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
-      - api
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
   worker:
     build: .
     env_file: .env
     command: ["trend-research", "worker"]
     stop_grace_period: 5m
+    depends_on:
+      api:
+        condition: service_healthy
     volumes:
       - research-data:/app/data
     restart: unless-stopped

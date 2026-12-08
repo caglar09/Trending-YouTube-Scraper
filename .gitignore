@@ -15,3 +15,6 @@ data/
 *.db-wal
 *.sqlite*
 output/*.csv
+
+web/node_modules/
+web/dist/

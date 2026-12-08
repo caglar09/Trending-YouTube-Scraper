@@ -1,0 +1,65 @@
+# Deploy from Git in Coolify. Assign a domain to web:8080 only.
+# This stack deliberately publishes no host ports.
+x-backend-env: &backend-env
+  DATABASE_URL: ${DATABASE_URL:-sqlite:///data/trends.db}
+  YOUTUBE_API_KEY: ${YOUTUBE_API_KEY:-}
+  COUNTRIES: ${COUNTRIES:-TR,US,GB,DE}
+  YOUTUBE_CATEGORIES: ${YOUTUBE_CATEGORIES:-0}
+  YOUTUBE_KEYWORDS: ${YOUTUBE_KEYWORDS:-}
+  YOUTUBE_SEARCH_CATEGORY: ${YOUTUBE_SEARCH_CATEGORY:-0}
+  YOUTUBE_SEARCH_DAYS: ${YOUTUBE_SEARCH_DAYS:-7}
+  YOUTUBE_MAX_PAGES: ${YOUTUBE_MAX_PAGES:-1}
+  YOUTUBE_MAX_LIST_REQUESTS: ${YOUTUBE_MAX_LIST_REQUESTS:-100}
+  YOUTUBE_MAX_SEARCH_REQUESTS: ${YOUTUBE_MAX_SEARCH_REQUESTS:-4}
+  GOOGLE_TRENDS_ENABLED: ${GOOGLE_TRENDS_ENABLED:-true}
+  RETENTION_DAYS: ${RETENTION_DAYS:-29}
+  YOUTUBE_DERIVED_METRICS_APPROVED: ${YOUTUBE_DERIVED_METRICS_APPROVED:-false}
+  DASHBOARD_REFRESH_TOKEN: ${DASHBOARD_REFRESH_TOKEN:?Set a random management token}
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment: *backend-env
+    volumes:
+      - research-data:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 15s
+      timeout: 7s
+      retries: 5
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment: *backend-env
+    volumes:
+      - research-data:/app/data
+    command: ["trend-research", "worker"]
+    depends_on:
+      api:
+        condition: service_healthy
+    stop_grace_period: 5m
+    restart: unless-stopped
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    environment:
+      WEB_AUTH_REQUIRED: "true"
+      WEB_AUTH_USER: ${WEB_AUTH_USER:-admin}
+      WEB_AUTH_PASSWORD: ${WEB_AUTH_PASSWORD:?Set a strong web password}
+    expose:
+      - "8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+volumes:
+  research-data:

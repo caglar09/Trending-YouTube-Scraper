@@ -24,7 +24,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: node --check web/app.js && node --check web/workers.js
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm --prefix web install --no-audit --no-fund
+      - run: npm --prefix web run build
       - run: |
           cp .env.example .env
           echo DASHBOARD_REFRESH_TOKEN=ci-local-token >> .env
@@ -49,7 +53,7 @@ jobs:
           "$RUNNER_TEMP/trend-browser/node_modules/.bin/playwright" install --with-deps chromium
       - name: Browser workflow smoke tests
         run: NODE_PATH="$RUNNER_TEMP/trend-browser/node_modules" node tests/web_smoke.cjs
-      - name: Managed runner service heartbeat
+      - name: Managed runner heartbeat
         run: |
           docker compose up -d worker
           for i in $(seq 1 30); do
@@ -61,3 +65,31 @@ jobs:
         run: docker compose logs api web worker
       - if: always()
         run: docker compose down -v
+  coolify:
+    runs-on: ubuntu-latest
+    env:
+      WEB_AUTH_USER: ci-admin
+      WEB_AUTH_PASSWORD: ci-smoke-password-only
+      DASHBOARD_REFRESH_TOKEN: ci-smoke-token-only
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate production Compose
+        run: docker compose -f compose.coolify.yaml config -q
+      - name: Build and start isolated production stack
+        run: docker compose -p trend-prod -f compose.coolify.yaml -f tests/compose.coolify.smoke.yaml up --build -d
+      - name: Verify authentication, web/API proxy and worker heartbeat
+        run: |
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:18080/healthz && curl -fsS -u "$WEB_AUTH_USER:$WEB_AUTH_PASSWORD" http://127.0.0.1:18080/api/v1/workers | python -c 'import json,sys; assert json.load(sys.stdin)["runner"]["online"]'; then
+              test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/)" = 401
+              test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/api/health)" = 401
+              curl -fsS -u "$WEB_AUTH_USER:$WEB_AUTH_PASSWORD" http://127.0.0.1:18080/ | grep -q 'Trend Observatory'
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
+      - if: failure()
+        run: docker compose -p trend-prod -f compose.coolify.yaml -f tests/compose.coolify.smoke.yaml logs
+      - if: always()
+        run: docker compose -p trend-prod -f compose.coolify.yaml -f tests/compose.coolify.smoke.yaml down -v
