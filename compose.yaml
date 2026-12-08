@@ -14,9 +14,6 @@ services:
       retries: 5
   web:
     build: ./web
-    environment:
-      WEB_AUTH_USER: ${WEB_AUTH_USER:-admin}
-      WEB_AUTH_PASSWORD: ${WEB_AUTH_PASSWORD:-}
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:

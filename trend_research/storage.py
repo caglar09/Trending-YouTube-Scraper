@@ -69,6 +69,15 @@ worker_runtime = Table("worker_runtime", metadata,
     Column("lease_until", Integer, nullable=False),
     Column("last_seen", Integer, nullable=False))
 
+auth_sessions = Table("auth_sessions", metadata,
+    Column("digest", String(64), primary_key=True),
+    Column("expires_at", Integer, nullable=False))
+Index("ix_auth_session_expiry", auth_sessions.c.expires_at)
+region_catalog = Table("region_catalog", metadata,
+    Column("code", String(2), primary_key=True),
+    Column("name", String(150), nullable=False),
+    Column("verified_at", Integer))
+
 
 class Store:
     def __init__(self, settings):
@@ -137,6 +146,7 @@ class Store:
     def prune(self):
         cutoff = self.cutoff()
         with self.engine.begin() as c:
+            c.execute(delete(auth_sessions).where(auth_sessions.c.expires_at <= int(time.time())))
             c.execute(delete(worker_executions).where(
                 worker_executions.c.started_at <= cutoff, worker_executions.c.status != "running"))
             expired = select(batches.c.id).where(batches.c.collected_at <= cutoff)

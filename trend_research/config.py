@@ -39,7 +39,12 @@ class Settings:
     interval_minutes: int = 60
     retention_days: int = 29
     derived_approved: bool = False
-    dashboard_refresh_token: str = ""
+    dashboard_refresh_token: str = ""  # legacy in-process integrations only
+    auth_user: str = "admin"
+    auth_password: str = ""
+    cookie_secure: bool = False
+    session_hours: int = 24
+    country_presets: bool = False
 
 
 def load_settings():
@@ -67,4 +72,9 @@ def load_settings():
         retention_days=integer("RETENTION_DAYS", 29, 1, 29),
         derived_approved=flag("YOUTUBE_DERIVED_METRICS_APPROVED"),
         dashboard_refresh_token=os.getenv("DASHBOARD_REFRESH_TOKEN", "").strip(),
+        auth_user=os.getenv("WEB_AUTH_USER", "admin").strip(),
+        auth_password=os.getenv("WEB_AUTH_PASSWORD", ""),
+        cookie_secure=flag("SESSION_COOKIE_SECURE", False),
+        session_hours=integer("SESSION_HOURS", 24, 1, 168),
+        country_presets=flag("COUNTRY_PRESETS_ENABLED", True),
     )

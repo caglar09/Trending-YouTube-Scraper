@@ -8,19 +8,45 @@ from .config import load_settings
 from .storage import Store
 from .dashboard import router as dashboard_router
 from .worker_api import router as worker_router
+from .auth import router as auth_router, authenticated, COOKIE, CSRF_HEADER, CSRF_VALUE, LoginLimiter
+from .presets import seed
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import JSONResponse
 
 
 def create_app(settings=None):
     @asynccontextmanager
     async def lifespan(app):
-        app.state.store = Store(settings or load_settings())
+        resolved = settings or load_settings()
+        # Production and CLI uvicorn startup must fail closed; explicit injected
+        # settings retain compatibility with offline API tests / embedded integrations.
+        if settings is None and (not resolved.auth_user or len(resolved.auth_password) < 12):
+            raise RuntimeError("Set WEB_AUTH_USER and WEB_AUTH_PASSWORD (at least 12 characters)")
+        app.state.store = Store(resolved)
+        app.state.login_limiter = LoginLimiter()
         try:
+            await run_in_threadpool(seed, app.state.store)
             yield
         finally:
             app.state.store.close()
 
     app = FastAPI(title="YouTube Trend Research", version="0.1.0", lifespan=lifespan,
                   description="Research API with read-only queries and token-protected dashboard refresh. Sources remain separate.")
+
+    @app.middleware("http")
+    async def protect_api(request: Request, call_next):
+        store = request.app.state.store
+        path = request.url.path
+        if store.settings.auth_password and path.startswith("/v1/") and not path.startswith("/v1/auth/"):
+            if not await run_in_threadpool(authenticated, store, request.cookies.get(COOKIE)):
+                return JSONResponse({"detail":"Sign in required"},status_code=401,headers={"Cache-Control":"no-store"})
+            if request.method not in ("GET","HEAD","OPTIONS") and (
+                request.headers.get(CSRF_HEADER) != CSRF_VALUE or request.headers.get("sec-fetch-site") == "cross-site"):
+                return JSONResponse({"detail":"Cross-site request denied"},status_code=403)
+        response = await call_next(request)
+        if path.startswith("/v1/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/health")
     def health(request: Request):
@@ -62,6 +88,7 @@ def create_app(settings=None):
         except ApprovalRequired as exc:
             raise HTTPException(403, str(exc)) from None
 
+    app.include_router(auth_router)
     app.include_router(dashboard_router)
     app.include_router(worker_router)
     return app
