@@ -27,10 +27,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm --prefix web install --no-audit --no-fund
-      - name: Capture generated dependency lock
-        run: |
-          node -e 'const b=require("fs").readFileSync("web/package-lock.json").toString("base64"); for(let i=0;i<b.length;i+=1000) console.log("LOCKFILE_CHUNK:"+b.slice(i,i+1000))'
+      - run: npm --prefix web ci --no-audit --no-fund
       - run: npm --prefix web run build
       - run: |
           cp .env.example .env
