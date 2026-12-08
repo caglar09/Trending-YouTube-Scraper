@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+api_key.txt
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+output/*.csv

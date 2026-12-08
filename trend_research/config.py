@@ -1,0 +1,68 @@
+from dataclasses import dataclass
+import os
+import re
+
+from dotenv import load_dotenv
+
+
+def csv(name, default=""):
+    return tuple(dict.fromkeys(v.strip() for v in os.getenv(name, default).split(",") if v.strip()))
+
+
+def flag(name, default=False):
+    value = os.getenv(name, str(default)).strip().lower()
+    if value not in ("true", "false", "1", "0"):
+        raise ValueError(f"{name} must be true or false")
+    return value in ("true", "1")
+
+
+def integer(name, default, minimum, maximum):
+    value = int(os.getenv(name, str(default)))
+    if not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+    return value
+
+
+@dataclass(frozen=True)
+class Settings:
+    api_key: str = ""
+    database_url: str = "sqlite:///data/trends.db"
+    countries: tuple[str, ...] = ("TR", "US", "GB", "DE")
+    categories: tuple[str, ...] = ("0",)
+    keywords: tuple[str, ...] = ()
+    search_category: str = "0"
+    search_days: int = 7
+    max_pages: int = 1
+    max_list_requests: int = 100
+    max_search_requests: int = 4
+    google_enabled: bool = True
+    interval_minutes: int = 60
+    retention_days: int = 29
+    derived_approved: bool = False
+
+
+def load_settings():
+    load_dotenv()
+    countries = tuple(dict.fromkeys(v.upper() for v in csv("COUNTRIES", "TR,US,GB,DE")))
+    categories = csv("YOUTUBE_CATEGORIES", "0")
+    search_category = os.getenv("YOUTUBE_SEARCH_CATEGORY", "0").strip()
+    if not countries or any(not re.fullmatch(r"[A-Z]{2}", v) for v in countries):
+        raise ValueError("COUNTRIES must contain two-letter country codes")
+    if not categories or any(not re.fullmatch(r"[0-9]{1,4}", v) for v in (*categories, search_category)):
+        raise ValueError("YouTube category IDs must be numeric")
+    url = os.getenv("DATABASE_URL", "sqlite:///data/trends.db")
+    if url.startswith("postgresql://"):
+        url = url.replace("postgresql://", "postgresql+psycopg://", 1)
+    return Settings(
+        api_key=os.getenv("YOUTUBE_API_KEY", "").strip(),
+        database_url=url, countries=countries, categories=categories,
+        keywords=csv("YOUTUBE_KEYWORDS"), search_category=search_category,
+        search_days=integer("YOUTUBE_SEARCH_DAYS", 7, 1, 30),
+        max_pages=integer("YOUTUBE_MAX_PAGES", 1, 1, 5),
+        max_list_requests=integer("YOUTUBE_MAX_LIST_REQUESTS", 100, 1, 10000),
+        max_search_requests=integer("YOUTUBE_MAX_SEARCH_REQUESTS", 4, 0, 100),
+        google_enabled=flag("GOOGLE_TRENDS_ENABLED", True),
+        interval_minutes=integer("COLLECTION_INTERVAL_MINUTES", 60, 15, 1440),
+        retention_days=integer("RETENTION_DAYS", 29, 1, 29),
+        derived_approved=flag("YOUTUBE_DERIVED_METRICS_APPROVED"),
+    )
