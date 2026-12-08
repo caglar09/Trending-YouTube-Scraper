@@ -6,6 +6,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from .analysis import ApprovalRequired, derived, latest
 from .config import load_settings
 from .storage import Store
+from .dashboard import router as dashboard_router
 
 
 def create_app(settings=None):
@@ -18,7 +19,7 @@ def create_app(settings=None):
             app.state.store.close()
 
     app = FastAPI(title="YouTube Trend Research", version="0.1.0", lifespan=lifespan,
-                  description="Read-only research API. YouTube and Google Trends data are separate sources.")
+                  description="Research API with read-only queries and token-protected dashboard refresh. Sources remain separate.")
 
     @app.get("/health")
     def health(request: Request):
@@ -60,6 +61,7 @@ def create_app(settings=None):
         except ApprovalRequired as exc:
             raise HTTPException(403, str(exc)) from None
 
+    app.include_router(dashboard_router)
     return app
 
 
