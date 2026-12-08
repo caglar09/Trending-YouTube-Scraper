@@ -1,9 +1,10 @@
 export async function api(path, options = {}) {
-  const res = await fetch('/api' + path, { cache: 'no-store', ...options });
+  const res = await fetch('/api' + path, { cache: 'no-store', credentials:'same-origin', ...options, headers:{...options.headers,'X-Requested-With':'TrendObservatory'} });
   if (!res.ok) {
     let message = 'HTTP ' + res.status;
     try { const data = await res.json(); if (typeof data.detail === 'string') message = data.detail; else if (Array.isArray(data.detail)) message = data.detail.map(x => x.msg).join('; '); } catch {}
-    throw new Error(message);
+    if(res.status===401 && !path.startsWith('/v1/auth/')) window.dispatchEvent(new Event('session-expired'));
+    const error=new Error(message);error.status=res.status;throw error;
   }
   return res.json();
 }
