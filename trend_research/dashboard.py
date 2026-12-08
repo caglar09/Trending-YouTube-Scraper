@@ -9,6 +9,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .providers import BudgetExhausted, GoogleTrends, ProviderError, YouTube
+from .presets import available_regions
 
 router = APIRouter(prefix="/v1/dashboard", tags=["dashboard"])
 # Single-process local API only. Persistent provider budget is shared with scheduler.
@@ -50,11 +51,11 @@ class HistoryQuery(Scope):
 @router.get("/config")
 def config(request: Request):
     settings = request.app.state.store.settings
-    return {"countries": settings.countries, "categories": settings.categories,
+    return {"countries": available_regions(request.app.state.store), "categories": settings.categories,
             "keywords": settings.keywords, "search_category": settings.search_category,
             "search_days": settings.search_days, "google_enabled": settings.google_enabled,
             "youtube_enabled": bool(settings.api_key),
-            "refresh_enabled": bool(settings.dashboard_refresh_token),
+            "refresh_enabled": bool(settings.auth_password or settings.dashboard_refresh_token),
             "retention_days": settings.retention_days,
             "interval_minutes": settings.interval_minutes}
 
@@ -78,11 +79,12 @@ def refresh(request: Request, scope: Scope,
     store = request.app.state.store
     settings = store.settings
     secret = settings.dashboard_refresh_token
-    if not secret:
-        raise HTTPException(503, "Configure DASHBOARD_REFRESH_TOKEN on the server first")
-    if not token or not compare_digest(token.encode(), secret.encode()):
-        raise HTTPException(401, "Invalid refresh token")
-    if scope.region not in settings.countries:
+    if not settings.auth_password:
+        if not secret:
+            raise HTTPException(503, "Configure authentication on the server first")
+        if not token or not compare_digest(token.encode(), secret.encode()):
+            raise HTTPException(401, "Invalid refresh token")
+    if scope.region not in available_regions(store):
         raise HTTPException(422, "Live refresh is limited to configured COUNTRIES")
     if scope.source == "youtube" and not settings.api_key:
         raise HTTPException(503, "YouTube API key is not configured")

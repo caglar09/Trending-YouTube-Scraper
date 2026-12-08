@@ -14,13 +14,18 @@ x-backend-env: &backend-env
   GOOGLE_TRENDS_ENABLED: ${GOOGLE_TRENDS_ENABLED:-true}
   RETENTION_DAYS: ${RETENTION_DAYS:-29}
   YOUTUBE_DERIVED_METRICS_APPROVED: ${YOUTUBE_DERIVED_METRICS_APPROVED:-false}
-  DASHBOARD_REFRESH_TOKEN: ${DASHBOARD_REFRESH_TOKEN:?Set a random management token}
+  COUNTRY_PRESETS_ENABLED: ${COUNTRY_PRESETS_ENABLED:-true}
 services:
   api:
     build:
       context: .
       dockerfile: Dockerfile
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      WEB_AUTH_USER: ${WEB_AUTH_USER:-admin}
+      WEB_AUTH_PASSWORD: ${WEB_AUTH_PASSWORD:?Set a strong web password}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
+      SESSION_HOURS: ${SESSION_HOURS:-24}
     volumes:
       - research-data:/app/data
     restart: unless-stopped
@@ -46,10 +51,6 @@ services:
     build:
       context: ./web
       dockerfile: Dockerfile
-    environment:
-      WEB_AUTH_REQUIRED: "true"
-      WEB_AUTH_USER: ${WEB_AUTH_USER:-admin}
-      WEB_AUTH_PASSWORD: ${WEB_AUTH_PASSWORD:?Set a strong web password}
     expose:
       - "8080"
     depends_on:

@@ -20,7 +20,7 @@ flowchart TD
 - Google Trends: official Trending Now RSS per country. This measures Google web search trends, not YouTube search volume; source attribution is preserved.
 - Storage: collection runs, successful scope batches (including empty responses), raw observations, daily local quota ledger. Latest reads never expose expired batches. SQLite is default; PostgreSQL is optional.
 - Custom analytics: observed view growth per hour, likes-plus-comments / views, candidate filters by velocity and channel subscriber count. Custom metrics are not YouTube metrics or predictions; disabled by default pending explicit approval.
-- Interfaces: REST, local MCP and a separate web dashboard. The dashboard reads existing snapshots and can request a token-protected, single-scope live collection. No video downloading, transcript scraping or LLM integration.
+- Interfaces: REST, local MCP and a separate web dashboard. The dashboard reads existing snapshots and can request a session-authenticated, single-scope live collection. No video downloading, transcript scraping or LLM integration.
 
 ## Local setup (Python 3.11+)
 
@@ -109,10 +109,10 @@ Default Compose binds REST to localhost and shares a persistent SQLite volume. I
 The independent frontend is in `web/` (React 19, Vite and Material UI; no browser-side provider API key). Its Nginx reverse proxy calls the existing FastAPI service, which uses the same database as the collector and MCP. No database migration is needed.
 
 ```bash
-git switch feat/managed-workers
+git switch feat/session-auth-country-workers
 cp .env.example .env  # only if you do not already have .env
-# Set YOUTUBE_API_KEY and optionally DASHBOARD_REFRESH_TOKEN in .env.
-# Generate a random refresh token:
+# Set YOUTUBE_API_KEY, WEB_AUTH_USER and WEB_AUTH_PASSWORD in .env.
+# Generate a strong password:
 python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
 docker compose up --build -d api web
 # Start the database-backed managed runner
@@ -122,20 +122,20 @@ docker compose up -d worker
 Open http://127.0.0.1:8080. Without a worker the database may be empty until a manual/live collection. Configure workers in the React Workers page. The legacy CLI scheduler should not run alongside the managed runner.
 
 - **Overview:** latest successful snapshot by source, country, category and optional keyword. Reload only reads the DB.
-- **Live discovery:** click Fetch live & save with the configured refresh token; requests the actual provider and persists the result. One page per request. Uses the same request ledger as the worker. Missing token disables live refresh (read-only dashboard). Provider failures are recorded; no stale fallback is called live.
+- **Live discovery:** click Fetch live & save after signing in; requests the actual provider and persists the result. One page per request. Uses the same request ledger as the worker. Provider failures are recorded; no stale fallback is called live.
 - **Snapshot archive:** paginated retained snapshots, including successful empty results; choose a timestamp to view original metadata.
 - **Collection runs:** recent scheduled/manual/on-demand run outcomes, timestamps, request counts and errors.
 - YouTube and Google Trends remain separate. No inferred viral ranking or derived engagement metrics are displayed. Provider update frequency determines freshness; this is not a streaming feed.
 
-Dashboard endpoints: GET /v1/dashboard/config, GET /v1/dashboard/snapshots (scope query, limit/offset), GET /v1/dashboard/snapshots/{batch_id}, POST /v1/dashboard/refresh (scope JSON and X-Refresh-Token header). Example refresh body: {"source":"youtube","region":"TR","kind":"chart","category":"0","query":""}. Only configured countries are available for live refresh. Existing snapshots can be inspected without a provider key. The token is never included in responses or browser storage.
+Dashboard endpoints: GET /v1/dashboard/config, GET /v1/dashboard/snapshots (scope query, limit/offset), GET /v1/dashboard/snapshots/{batch_id}, POST /v1/dashboard/refresh (scope JSON and X-Requested-With: TrendObservatory header). Example refresh body: {"source":"youtube","region":"TR","kind":"chart","category":"0","query":""}. Only configured countries are available for live refresh. Existing snapshots can be inspected without a provider key. The session cookie is HttpOnly; provider credentials stay on the server.
 
-Local-only deployment: both published ports bind to loopback. The live token protects quota-consuming requests; read endpoints are not user-authenticated. Do not expose either service publicly without TLS, authentication, rate limiting and a production review. Use a single API process for the live refresh lock; cross-process quota limits are shared in the DB. The frontend and API can be independently built and restarted. For local frontend development, run the API on port 8000, then `cd web && npm ci && npm run dev`; Vite proxies /api to the local backend. The production Docker build bundles the React app and serves it through Nginx. The optional WEB_AUTH_USER/WEB_AUTH_PASSWORD environment variables enable HTTP Basic authentication at Nginx (use HTTPS outside localhost).
+Local-only deployment: both published ports bind to loopback. The API requires an authenticated session for reads and mutations. Do not expose either service publicly without TLS, authentication, rate limiting and a production review. Use a single API process for the live refresh lock; cross-process quota limits are shared in the DB. The frontend and API can be independently built and restarted. For local frontend development, run the API on port 8000, then `cd web && npm ci && npm run dev`; Vite proxies /api to the local backend. The production Docker build bundles the React app and serves it through Nginx. WEB_AUTH_USER and WEB_AUTH_PASSWORD configure the backend login; Nginx serves the React login page and proxies API requests (use HTTPS outside localhost).
 
 ## Managed workers
 
 The React Workers screen includes summary metrics, job cards, configuration dialogs, execution history and snapshot links. The UI polls runner/job state every five seconds. Dependency versions are locked with package-lock.json; frontend builds use npm ci.
 
-Start all three services with `docker compose up --build -d`. Open the Workers screen at http://127.0.0.1:8080. For non-Docker use `trend-research worker` in a separate terminal with the same DATABASE_URL as the API. The runner stays online even when all jobs are paused. It uses the existing refresh token for UI mutations; no Docker socket access or browser-side provider credentials.
+Start all three services with `docker compose up --build -d`. Open the Workers screen at http://127.0.0.1:8080. For non-Docker use `trend-research worker` in a separate terminal with the same DATABASE_URL as the API. The runner stays online even when all jobs are paused. It uses the existing session for UI mutations; no Docker socket access or browser-side provider credentials.
 
 Each worker is a persistent job with a name and one collection scope (YouTube chart, YouTube keyword, or Google Trends country). Create separate jobs for multiple scopes. Select an interval of 15 minutes to 7 days, or a daily HH:MM in an IANA timezone. New jobs start paused; Enable schedules the first future occurrence. Run now queues a one-off even if paused. Pause disables future scheduled runs and clears queued manual work; already-running work finishes normally. Edit requires no queued or running work; Delete archives the job, preserving its history until retention expires.
 
@@ -143,18 +143,18 @@ The separate runner polls every 5 seconds, runs one job at a time, uses a databa
 
 Worker executions write the same collection_runs, batches and observations used by Overview, Archive, REST and MCP, with the same persistent YouTube quota limits and configured page caps. Job execution history is retained within the configured retention window. The old `trend-research schedule` and `COLLECTION_INTERVAL_MINUTES` remain for legacy CLI use only; Compose now uses `trend-research worker`. No automatic migration of old interval configuration to jobs (create jobs in UI). New tables are created automatically; existing trend records remain unchanged.
 
-API: GET/POST /v1/workers, PUT/DELETE /v1/workers/{id}, POST /v1/workers/{id}/actions/{enable|pause|run}, GET /v1/workers/{id}/runs. Mutations require X-Refresh-Token. Read access remains local-only. A successful Run now response means queued, not completed. Runner heartbeat and execution status are independent of the browser. Do not expose publicly without authentication and deployment hardening.
+API: GET/POST /v1/workers, PUT/DELETE /v1/workers/{id}, POST /v1/workers/{id}/actions/{enable|pause|run}, GET /v1/workers/{id}/runs. Mutations require an authenticated session and X-Requested-With: TrendObservatory. Read access remains local-only. A successful Run now response means queued, not completed. Runner heartbeat and execution status are independent of the browser. Do not expose publicly without authentication and deployment hardening.
 
 ## Coolify deployment (production)
 
 1. Create a Git-based **Docker Compose** application in Coolify, repository `caglar09/Trending-YouTube-Scraper`.
-2. Select branch `feat/managed-workers` for the integrated preview (switch to `master` after the stacked PRs are merged). Base Directory `/`, Docker Compose Location `/compose.coolify.yaml`.
-3. Set runtime environment variables: `YOUTUBE_API_KEY` (optional if only Google Trends is used), `DASHBOARD_REFRESH_TOKEN` (random), `WEB_AUTH_USER` (default admin), `WEB_AUTH_PASSWORD` (strong password). Optionally override COUNTRIES and database settings. No committed .env file is needed.
+2. Select branch `feat/session-auth-country-workers` for the integrated preview (switch to `master` after the stacked PRs are merged). Base Directory `/`, Docker Compose Location `/compose.coolify.yaml`.
+3. Set runtime environment variables: `YOUTUBE_API_KEY` (optional if only Google Trends is used), `WEB_AUTH_USER` (default admin), `WEB_AUTH_PASSWORD` (strong password, minimum 12 characters). Optionally override COUNTRIES and database settings. No committed .env file is needed.
 4. Assign a single HTTPS domain to the **web** service, with internal port 8080 (e.g. `https://trends.example.com:8080` in Coolify). Do not assign domains to api or worker. Nginx reverse proxies /api using service DNS; API keys are never embedded in the Vite bundle. The production stack publishes no host ports.
 5. Confirm the named `research-data` volume persists across deploys. SQLite is the default; for an external PostgreSQL instance, set the same DATABASE_URL for both backend services. Back up storage before changing volume names or migration strategy.
-6. Deploy. Verify web login, database connectivity, and runner heartbeat in Workers. Create jobs, configure schedules, enable them or click Run now. Nginx requires HTTP Basic authentication on web/API routes; the dashboard refresh token separately authorizes mutations. /healthz is an unauthenticated process health check. Use HTTPS (Basic credentials must never travel over plain HTTP).
+6. Deploy. Verify web login, database connectivity, and runner heartbeat in Workers. Create jobs, configure schedules, enable them or click Run now. The backend requires a valid session for all /v1 data and mutations. The public frontend only displays the login form until authenticated. /healthz is an unauthenticated process health check. Use HTTPS with SESSION_COOKIE_SECURE=true.
 
-Generate independent secrets locally with `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`. Coolify's public domain routes to the internal port, not an exposed host port. See [Coolify Docker Compose documentation](https://coolify.io/docs/applications/builds/docker-compose). The worker runs one job at a time; scale-out is not supported.
+Generate a strong password locally with `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`. Coolify's public domain routes to the internal port, not an exposed host port. See [Coolify Docker Compose documentation](https://coolify.io/docs/applications/builds/docker-compose). The worker runs one job at a time; scale-out is not supported.
 
 ## Quota and compliance
 
@@ -179,3 +179,9 @@ Tests use mocked provider responses and temporary SQLite databases; no live key 
 The original scraper.py and country_codes.txt are preserved for reference. The tracked API-key placeholder was removed so new credentials are not accidentally tracked. If you use the old script, manually create api_key.txt (ignored by git); it has known outdated like/dislike logic and retention limitations. Prefer the new CLI.
 
 License: BSD-2-Clause; see LICENSE.
+
+## Login and YouTube Global Trends
+
+Set WEB_AUTH_USER (default admin) and WEB_AUTH_PASSWORD (at least 12 characters) before starting the API. Coolify uses HTTPS and SESSION_COOKIE_SECURE=true by default; local HTTP uses false. SESSION_HOURS defaults to 24. Sign in through the React form; the opaque session cookie is HttpOnly, SameSite=Strict, and stored server-side as a keyed digest. Logout revokes the session. Password rotation invalidates earlier sessions. All /v1 data and mutations require a valid session in deployed mode; browser mutations additionally require X-Requested-With: TrendObservatory. No browser token entry is needed. Remove the old DASHBOARD_REFRESH_TOKEN from deployed environment variables. The API must be reachable only through the web service. Single-admin, single API-process rate limiting; no public registration or multi-user RBAC.
+
+COUNTRY_PRESETS_ENABLED=true creates one global configuration with a historical 107-region bootstrap catalog. Every region starts unselected, global worker paused, daily at 09:00 Europe/Istanbul. A runner with a valid YouTube key refreshes the catalog once per day via i18nRegions.list; Sync regions can also request refresh manually. Bootstrap regions may not all have charts. New regions are unselected. Existing custom workers are preserved. Configure countries, choose one shared schedule, enable the global worker, or run selected regions once. A single runner executes durable per-country queue entries serially, preserving their independent errors, histories and snapshots. Country deselection/pause clears pending work, not active requests. Only selected countries get queue entries; no separate container is created. A manual run may be queued even when scheduled collection is paused. The daily time is when collection becomes due; completion is staggered by serial processing. The catalog is additive to avoid silently removing saved country selections; historical codes may remain visible and provider errors are recorded.

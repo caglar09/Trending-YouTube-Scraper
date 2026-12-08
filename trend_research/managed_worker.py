@@ -16,6 +16,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from .dashboard import Scope, collect_scope
+from .presets import available_regions, seed, sync_regions
 from .storage import runs, worker_jobs as jobs, worker_executions as executions, worker_runtime as runtime
 
 log = logging.getLogger(__name__)
@@ -255,8 +256,8 @@ class JobStore:
             return True
 
 
-def validate_scope(settings, scope):
-    if scope.region not in settings.countries:
+def validate_scope(settings, scope, store=None):
+    if scope.region not in (available_regions(store) if store else settings.countries):
         raise HTTPException(422, "Choose a country in configured COUNTRIES")
     if scope.source == "youtube" and not settings.api_key:
         raise HTTPException(503, "YouTube API key is not configured")
@@ -270,7 +271,7 @@ def execute_job(manager, owner, job, collect_fn=collect_scope):
     status = "failed"
     try:
         scope = Scope(**job["scope"])
-        validate_scope(manager.store.settings, scope)
+        validate_scope(manager.store.settings, scope, manager.store)
         snapshot = collect_fn(manager.store, scope, run_id=job["run_id"],
                               max_pages=manager.store.settings.max_pages)
         if snapshot is None:
@@ -315,11 +316,19 @@ def serve(store):
     try:
         manager.recover(owner)
         log.info("Managed worker online")
+        seed(store)
         last_prune = 0
+        last_region_sync = 0
         while not stop.is_set() and not lost.is_set():
             if manager.now() - last_prune >= 900:
                 store.prune()
                 last_prune = manager.now()
+            if store.settings.country_presets and store.settings.api_key and manager.now() - last_region_sync >= 86400:
+                last_region_sync = manager.now()
+                try:
+                    sync_regions(store)
+                except Exception as exc:
+                    log.warning("Region catalog refresh failed: %s", type(exc).__name__)
             job = manager.claim(owner)
             if job:
                 execute_job(manager, owner, job)
