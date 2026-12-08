@@ -12,8 +12,8 @@ export function Metric({label,value,caption,icon:Icon=Database}) {return <Panel>
 export function Choice({id,label,value,onChange,options,disabled=false}) {return <FormControl fullWidth size="small" disabled={disabled}><InputLabel shrink htmlFor={id}>{label}</InputLabel><Select native notched label={label} value={value} onChange={e=>onChange(e.target.value)} inputProps={{id}}>{options.map(x=><option key={x.value} value={x.value}>{x.label}</option>)}</Select></FormControl>}
 const opts=values=>values.map(value=>({value,label:value}));
 export function ScopeFields({value,onChange,config,scopes=[],prefix='',configuredOnly=false}) {
-  const change=(key,v)=>onChange({...value,[key]:v,...(key==='source'?{kind:v==='youtube'?'chart':'trending',category:'0',query:''}:key==='kind'?{category:v==='keyword'?(config?.search_category||'0'):'0',query:v==='chart'?'':value.query}:{})});
-  const regions=[...new Set([...(config?.countries||[]),...(!configuredOnly?scopes.map(s=>s.region):[]),value.region])].filter(Boolean);
+  const change=(key,v)=>onChange({...value,[key]:v,...(key==='source'?{region:(config?.countries_by_source?.[v]||config?.countries||[]).includes(value.region)?value.region:(config?.countries_by_source?.[v]||config?.countries||[])[0]||'TR',kind:v==='youtube'?'chart':'trending',category:'0',query:''}:key==='kind'?{category:v==='keyword'?(config?.search_category||'0'):'0',query:v==='chart'?'':value.query}:{})});
+  const regions=[...new Set([...(config?.countries_by_source?.[value.source]||config?.countries||[]),...(!configuredOnly?scopes.filter(s=>s.source===value.source).map(s=>s.region):[]),value.region])].filter(Boolean);
   return <Box sx={{display:'grid',gridTemplateColumns:{xs:'1fr',sm:'repeat(2,minmax(0,1fr))',lg:'repeat(4,minmax(0,1fr))'},gap:1.5}}>
     <Choice id={prefix+'source'} label="Source" value={value.source} onChange={v=>change('source',v)} options={['youtube','google_trends'].map(v=>({value:v,label:sourceLabel(v)}))}/>
     <Choice id={prefix+'region'} label="Country" value={value.region} onChange={v=>change('region',v)} options={regions.map(v=>({value:v,label:countryLabel(v)}))}/>

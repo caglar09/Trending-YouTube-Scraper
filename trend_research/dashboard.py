@@ -51,7 +51,7 @@ class HistoryQuery(Scope):
 @router.get("/config")
 def config(request: Request):
     settings = request.app.state.store.settings
-    return {"countries": available_regions(request.app.state.store), "categories": settings.categories,
+    return {"countries": available_regions(request.app.state.store), "countries_by_source": {source:available_regions(request.app.state.store,source) for source in ("youtube","google_trends")}, "categories": settings.categories,
             "keywords": settings.keywords, "search_category": settings.search_category,
             "search_days": settings.search_days, "google_enabled": settings.google_enabled,
             "youtube_enabled": bool(settings.api_key),
@@ -84,7 +84,7 @@ def refresh(request: Request, scope: Scope,
             raise HTTPException(503, "Configure authentication on the server first")
         if not token or not compare_digest(token.encode(), secret.encode()):
             raise HTTPException(401, "Invalid refresh token")
-    if scope.region not in available_regions(store):
+    if scope.region not in available_regions(store,scope.source):
         raise HTTPException(422, "Live refresh is limited to configured COUNTRIES")
     if scope.source == "youtube" and not settings.api_key:
         raise HTTPException(503, "YouTube API key is not configured")

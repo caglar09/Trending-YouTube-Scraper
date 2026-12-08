@@ -78,6 +78,11 @@ region_catalog = Table("region_catalog", metadata,
     Column("name", String(150), nullable=False),
     Column("verified_at", Integer))
 
+google_region_catalog = Table("google_region_catalog", metadata,
+    Column("code", String(2), primary_key=True),
+    Column("name", String(150), nullable=False),
+    Column("verified_at", Integer))
+
 global_worker = Table("global_worker", metadata,
     Column("id", Integer, primary_key=True),
     Column("schedule", JSON, nullable=False),

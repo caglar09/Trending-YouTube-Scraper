@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 
 from .managed_worker import Conflict, JobSpec, JobStore, Missing, validate_scope
 from .presets import sync_regions, country_job_id
-from .global_jobs import GlobalSpec, get_group, save_group, run_group
+from .global_jobs import GlobalSpec, get_group, get_groups, save_group, run_group
 
 router = APIRouter(prefix="/v1/workers", tags=["workers"])
 
@@ -38,30 +38,33 @@ def guarded(fn, *args):
 
 @router.get("")
 def list_workers(db: Annotated[JobStore, Depends(manager)]):
-    global_config = get_group(db.store)
-    hidden = {x["worker_id"] for x in global_config["countries"]} if global_config else set()
-    return {"workers": [job for job in db.list() if job["id"] not in hidden], "global_worker": global_config, "runner": db.status(),
+    groups = get_groups(db.store)
+    global_config = next((g for g in groups if g["source"]=="youtube"),None)
+    hidden = {x["worker_id"] for g in groups for x in g["countries"]}
+    return {"workers": [job for job in db.list() if job["id"] not in hidden], "global_worker": global_config, "global_workers": groups, "runner": db.status(),
             "management_enabled": bool(db.store.settings.auth_password or db.store.settings.dashboard_refresh_token)}
 
 
 def protect_child(db, worker_id):
-    global_config = get_group(db.store)
-    if global_config and any(x["worker_id"] == worker_id for x in global_config["countries"]):
-        raise HTTPException(409,"Manage country jobs through YouTube Global Trends")
+    if any(x["worker_id"] == worker_id for g in get_groups(db.store) for x in g["countries"]):
+        raise HTTPException(409,"Manage country jobs through the corresponding global worker")
 
 
 @router.put("/global", dependencies=[Depends(authorize)])
-def configure_global(spec: GlobalSpec, db: Annotated[JobStore, Depends(manager)]):
-    return save_group(db.store,spec)
+def configure_global(spec: GlobalSpec, db: Annotated[JobStore, Depends(manager)], source: Literal["youtube","google_trends"]="youtube"):
+    return save_group(db.store,spec,source)
 
 
 @router.post("/global/run", dependencies=[Depends(authorize)])
-def queue_global(db: Annotated[JobStore, Depends(manager)], version: int = Query(ge=1)):
-    return run_group(db.store,version)
+def queue_global(db: Annotated[JobStore, Depends(manager)], version: int = Query(ge=1), source: Literal["youtube","google_trends"]="youtube"):
+    return run_group(db.store,version,source)
 
 
 @router.post("/sync-regions", dependencies=[Depends(authorize)])
-def sync_catalog(db: Annotated[JobStore, Depends(manager)]):
+def sync_catalog(db: Annotated[JobStore, Depends(manager)], source: Literal["youtube","google_trends"]="youtube"):
+    if source=="google_trends":
+        from .presets import seed
+        return {"added":seed(db.store,source=source),"catalog":"bundled"}
     if not db.store.settings.api_key:
         raise HTTPException(503,"YouTube API key is not configured")
     try:
@@ -78,7 +81,8 @@ def create_worker(spec: JobSpec, db: Annotated[JobStore, Depends(manager)]):
 
 @router.put("/{worker_id}", dependencies=[Depends(authorize)])
 def edit_worker(worker_id: UUID, spec: JobSpec, db: Annotated[JobStore, Depends(manager)]):
-    validate_scope(db.store.settings, spec.scope)
+    protect_child(db,str(worker_id))
+    validate_scope(db.store.settings, spec.scope, db.store)
     return guarded(db.change, str(worker_id), "edit", spec)
 
 

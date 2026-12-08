@@ -128,3 +128,68 @@ def test_global_runner_claim_and_country_history(settings):
         assert other["scope"]["region"]!=claimed["scope"]["region"]
     finally:
         store.close()
+
+
+def test_provider_groups_independent_and_google_no_api_key(settings):
+    with TestClient(create_app(replace(settings,api_key=""))) as c:
+        login(c)
+        groups={g["source"]:g for g in c.get("/v1/workers").json()["global_workers"]}
+        yt,google=groups["youtube"],groups["google_trends"]
+        assert len(google["countries"])==125
+        assert not google["enabled"] and google["regions"]==[]
+        assert google["schedule"]["mode"]=="daily"
+        assert google["provider_enabled"] and not yt["provider_enabled"]
+        cfg=c.get("/v1/dashboard/config").json()["countries_by_source"]
+        assert "AL" in cfg["google_trends"] and "AL" not in cfg["youtube"]
+        spec={"regions":["AL","TR"],"enabled":True,"schedule":google["schedule"],"version":google["version"]}
+        response=c.put("/v1/workers/global?source=google_trends",json=spec,headers=HEADERS)
+        assert response.status_code==200
+        g=response.json()
+        assert g["source"]=="google_trends"
+        assert {x["code"] for x in g["countries"] if x["enabled"]}=={"AL","TR"}
+        assert c.get("/v1/workers").json()["global_worker"]["regions"]==[]
+        assert c.get("/v1/workers").json()["workers"]==[]
+        assert c.post("/v1/workers/global/run",params={"source":"google_trends","version":g["version"]},headers=HEADERS).json()=={"queued":2}
+        assert c.post("/v1/workers/"+country_job_id("TR","google_trends")+"/actions/pause",headers=HEADERS).status_code==409
+        assert c.put("/v1/workers/"+country_job_id("TR","google_trends"),json={"name":"no","scope":{"source":"google_trends","region":"TR","kind":"trending"},"schedule":g["schedule"]},headers=HEADERS).status_code==409
+        assert c.get("/v1/workers").json()["global_worker"]["version"]==yt["version"]
+    with TestClient(create_app(replace(settings,api_key=""))) as c:
+        login(c)
+        groups={g["source"]:g for g in c.get("/v1/workers").json()["global_workers"]}
+        assert groups["google_trends"]["regions"]==["AL","TR"]
+        assert groups["youtube"]["regions"]==[]
+
+def test_google_global_runner_saves_country_snapshot(settings,monkeypatch):
+    from trend_research.global_jobs import get_group,save_group,GlobalSpec,run_group
+    from trend_research.managed_worker import execute_job
+    store=Store(replace(settings,api_key=""))
+    try:
+        seed(store)
+        g=get_group(store,"google_trends")
+        g=save_group(store,GlobalSpec(regions=["AL"],enabled=False,schedule=g["schedule"],version=g["version"]),"google_trends")
+        assert run_group(store,g["version"],"google_trends")=={"queued":1}
+        manager=JobStore(store)
+        assert manager.acquire("test-runner")
+        job=manager.claim("test-runner")
+        assert job["scope"]=={"source":"google_trends","region":"AL","kind":"trending","category":"0","query":""}
+        fake=Mock()
+        fake.trending.return_value=[{"keyword":"Google fixture","approx_traffic":"100+"}]
+        monkeypatch.setattr("trend_research.dashboard.GoogleTrends",lambda:fake)
+        execute_job(manager,"test-runner",job)
+        fake.trending.assert_called_once_with("AL")
+        result=next(x for x in get_group(store,"google_trends")["countries"] if x["code"]=="AL")["last_run"]
+        assert result["status"]=="success"
+        assert store.snapshot_detail(result["snapshot_id"])["items"][0]["keyword"]=="Google fixture"
+        assert not any(x["last_run"] for x in get_group(store)["countries"])
+    finally:
+        store.close()
+
+def test_google_disabled_rejects_enable_and_run(settings):
+    with TestClient(create_app(replace(settings,google_enabled=False))) as c:
+        login(c)
+        g=next(g for g in c.get("/v1/workers").json()["global_workers"] if g["source"]=="google_trends")
+        assert not g["provider_enabled"]
+        spec={"regions":["TR"],"schedule":g["schedule"],"version":g["version"],"enabled":True}
+        assert c.put("/v1/workers/global?source=google_trends",json=spec,headers=HEADERS).status_code==503
+        g=c.put("/v1/workers/global?source=google_trends",json={**spec,"enabled":False},headers=HEADERS).json()
+        assert c.post("/v1/workers/global/run",params={"source":"google_trends","version":g["version"]},headers=HEADERS).status_code==503

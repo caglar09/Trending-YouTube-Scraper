@@ -109,7 +109,7 @@ Default Compose binds REST to localhost and shares a persistent SQLite volume. I
 The independent frontend is in `web/` (React 19, Vite and Material UI; no browser-side provider API key). Its Nginx reverse proxy calls the existing FastAPI service, which uses the same database as the collector and MCP. No database migration is needed.
 
 ```bash
-git switch feat/session-auth-country-workers
+git switch feat/provider-global-workers
 cp .env.example .env  # only if you do not already have .env
 # Set YOUTUBE_API_KEY, WEB_AUTH_USER and WEB_AUTH_PASSWORD in .env.
 # Generate a strong password:
@@ -148,7 +148,7 @@ API: GET/POST /v1/workers, PUT/DELETE /v1/workers/{id}, POST /v1/workers/{id}/ac
 ## Coolify deployment (production)
 
 1. Create a Git-based **Docker Compose** application in Coolify, repository `caglar09/Trending-YouTube-Scraper`.
-2. Select branch `feat/session-auth-country-workers` for the integrated preview (switch to `master` after the stacked PRs are merged). Base Directory `/`, Docker Compose Location `/compose.coolify.yaml`.
+2. Select branch `feat/provider-global-workers` for the integrated preview (switch to `master` after the stacked PRs are merged). Base Directory `/`, Docker Compose Location `/compose.coolify.yaml`.
 3. Set runtime environment variables: `YOUTUBE_API_KEY` (optional if only Google Trends is used), `WEB_AUTH_USER` (default admin), `WEB_AUTH_PASSWORD` (strong password, minimum 12 characters). Optionally override COUNTRIES and database settings. No committed .env file is needed.
 4. Assign a single HTTPS domain to the **web** service, with internal port 8080 (e.g. `https://trends.example.com:8080` in Coolify). Do not assign domains to api or worker. Nginx reverse proxies /api using service DNS; API keys are never embedded in the Vite bundle. The production stack publishes no host ports.
 5. Confirm the named `research-data` volume persists across deploys. SQLite is the default; for an external PostgreSQL instance, set the same DATABASE_URL for both backend services. Back up storage before changing volume names or migration strategy.
@@ -189,3 +189,7 @@ COUNTRY_PRESETS_ENABLED=true creates one global configuration with a historical 
 ### Cloudflare Web Analytics and CSP
 
 The default CSP allows only same-origin scripts and connections. If Cloudflare automatically injects its Web Analytics beacon (static.cloudflareinsights.com), the browser may report a blocked script; this is expected and does not affect the dashboard. Disable Cloudflare Web Analytics / automatic beacon injection for this hostname if you do not need analytics. The application deliberately does not broaden the script policy to allow third-party analytics by default.
+
+## Provider global workers
+
+The Workers page now uses the same global worker component for YouTube and Google Trends. Each has an independent country selection, enable switch, daily/interval schedule, manual queue and country execution history. Existing YouTube global worker ID, child IDs, schedules and results are retained. Google starts paused with no countries selected, daily 09:00 Europe/Istanbul. Its bundled national Trending Now catalog includes 125 country/territory codes (source: https://github.com/flack0x/trendspyg/blob/main/trendspyg/config.py; Google describes 125 countries at https://blog.google/products-and-platforms/products/search/google-trends-trending-now-update/). RSS feeds can vary by country; the list is not a live availability check. Google catalog refresh restores bundled codes, not a live discovery endpoint. YouTube still syncs i18nRegions.list. Both use the existing single runner and shared database. Google does not require YOUTUBE_API_KEY; GOOGLE_TRENDS_ENABLED must be true. New tables auto-create on startup, existing custom workers remain unchanged. Global API: GET /v1/workers returns global_workers; PUT /v1/workers/global?source=google_trends and POST /v1/workers/global/run?source=google_trends&version=N; omit source for backward-compatible YouTube behavior. Both use existing session auth. Country codes configured in COUNTRIES are included for compatibility. No new deployment variables required.
