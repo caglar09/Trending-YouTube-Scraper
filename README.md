@@ -1,33 +1,128 @@
-# Trending YouTube Video Scraper
+# YouTube Trend Research Engine
 
-Originally used to build [this dataset](https://www.kaggle.com/datasnaek/youtube-new) on Kaggle, which has about 6 months worth of trending YouTube videos on it. This script will scrape the most relevant information from videos that are currently trending on YouTube in a specified set of countries. You can find example output files in the output directory.
+A modular, self-hosted successor to the original Trending-YouTube-Scraper. The original BSD-licensed scraper and sample output remain available for reference; the new package is independent.
 
-Trending YouTube videos for whatever country you are in currently can be found [here](https://www.youtube.com/feed/trending).
+## Architecture
 
-## Prerequisites
+```mermaid
+flowchart TD
+  Y[YouTube Data API v3] --> C[Collection worker]
+  G[Google Trends Trending Now RSS] --> C
+  S[APScheduler / manual CLI] --> C
+  C --> D[(SQLite or PostgreSQL)]
+  D --> A[Read and analytics engine]
+  A --> R[FastAPI REST]
+  A --> M[Local stdio MCP]
+```
 
-### API Key
+- YouTube: regional mostPopular charts, optional video categories, keyword search (recent videos sorted by provider view count), batched video and channel enrichment, pagination, bounded requests and timeouts.
+- Google Trends: official Trending Now RSS per country. This measures Google web search trends, not YouTube search volume; source attribution is preserved.
+- Storage: collection runs, successful scope batches (including empty responses), raw observations, daily local quota ledger. Latest reads never expose expired batches. SQLite is default; PostgreSQL is optional.
+- Custom analytics: observed view growth per hour, likes-plus-comments / views, candidate filters by velocity and channel subscriber count. Custom metrics are not YouTube metrics or predictions; disabled by default pending explicit approval.
+- Interfaces: read-only REST and local MCP; collection is handled separately by the CLI or scheduler. No video downloading, transcript scraping, UI or LLM integration.
 
-In order to use this script, you will need a valid API key for the YouTube Data API. It is free and the instructions for doing so are [here](https://developers.google.com/youtube/registering_an_application). It is slightly awkward to get a key, but if you follow the instructions you should be ok.
+## Local setup (Python 3.11+)
 
-Once you have the key, put it inside a text file named `api_key.txt` in the same directory as the script, or if it's not in the same directory you can target it with the `--key_path` parameter.
+```bash
+git clone https://github.com/caglar09/Trending-YouTube-Scraper.git
+cd Trending-YouTube-Scraper
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e '.[dev]'
+cp .env.example .env
+```
 
-### Modules
+Enable [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com) and create a restricted API key. Put it into YOUTUBE_API_KEY in .env. Without a key, the worker only collects Google Trends if enabled and reports a partial run.
 
-The only module needed that is not in the standard library is the `requests` module.
+```bash
+trend-research init
+trend-research collect
+# Terminal 1: continuous worker, immediate first run
+trend-research schedule
+# Terminal 2: local API
+uvicorn trend_research.api:app --host 127.0.0.1 --port 8000
+```
 
-### Country Codes
+Open http://127.0.0.1:8000/docs for Swagger. Configure COUNTRIES, YOUTUBE_CATEGORIES, YOUTUBE_KEYWORDS, collection interval and per-run budgets in .env. A category of 0 means no category constraint. Search category is independently configured. Search returns recent results, not a list of all trending videos in a country; regionCode is a relevance/availability selector, not viewer location or geographically segmented views. Channel subscriber counts may be rounded or hidden.
 
-In order to run, the script needs country codes for the countries to collect trending videos from. These are 2 letter country abbreviations according to ISO 3166-1. A list of all existing ones can be found [here](https://en.wikipedia.org/wiki/ISO_3166-1#Current_codes), however not all of these are assured to work with the YouTube API. This project comes with a list of 10 inside the `country_codes.txt` file.
+### REST examples
 
-## Running the Script
+```bash
+curl 'http://127.0.0.1:8000/health'
+curl 'http://127.0.0.1:8000/v1/scopes'
+curl 'http://127.0.0.1:8000/v1/youtube/videos?region=TR&category=0'
+curl 'http://127.0.0.1:8000/v1/youtube/videos?region=US&kind=keyword&keyword=technology'
+curl 'http://127.0.0.1:8000/v1/google/trends?region=TR'
+curl 'http://127.0.0.1:8000/v1/runs'
+# Requires explicit analytics approval before enabling:
+curl 'http://127.0.0.1:8000/v1/youtube/analytics?region=TR&min_velocity=500&max_subscribers=10000'
+```
 
-The script is fairly simple to run, it takes the following optional parameters:
+Results include collected_at (UTC Unix seconds). Check /v1/runs for failed or partial jobs; an older successful batch may be shown after a collection failure. Null counts are unavailable, not zero. provider_position preserves provider response order; it is not a global rank. Analytics compares the two latest successful batches of the same scope; missing prior videos, identical timestamps and counter corrections produce null velocity. Engagement is a custom ratio, not unique engaged viewers.
 
-* `--key_path` which takes a path argument that targets the text file containing your API key. By default this is `api_key.txt` in the current directory.
-* `--country_code_path` which takes a path argument that targets the text file containing the list of country codes to target. By default this is `country_codes.txt` in the current directory.
-* `--output_dir` which takes a path argument that specifies the folder to create the output CSV files for each country. By default this is `output/` in the current directory.
+### MCP (local, stdio)
 
-## License
+Configure your MCP client with an absolute executable and database URL (replace example paths). Use the same database as the worker. Read-only tools: list_scopes, youtube_videos, google_trends, youtube_analytics, collection_status. The server does not collect data or require the YouTube API key.
 
-This project is licensed under the BSD 2-Clause License - see the LICENSE.md file for details
+```json
+{
+  "mcpServers": {
+    "youtube-trend-research": {
+      "command": "/absolute/path/Trending-YouTube-Scraper/.venv/bin/trend-mcp",
+      "env": {
+        "DATABASE_URL": "sqlite:////absolute/path/Trending-YouTube-Scraper/data/trends.db",
+        "RETENTION_DAYS": "29",
+        "YOUTUBE_DERIVED_METRICS_APPROVED": "false"
+      }
+    }
+  }
+}
+```
+
+Start the worker before querying. For remote access, design authenticated transport and authorization separately; do not expose the local API or MCP publicly as-is.
+
+### PostgreSQL
+
+Provision PostgreSQL yourself, then set DATABASE_URL=postgresql+psycopg://user:password@host:5432/trends in both worker and API environments.
+
+```bash
+pip install -e '.[postgres]'
+trend-research init
+```
+
+Schema is initialized automatically; future schema changes will need migrations. Use one scheduler instance per database. Avoid concurrent manual collectors. For SQLite, use a local filesystem (WAL), not NFS.
+
+### Docker
+
+```bash
+cp .env.example .env
+# Edit .env first, then:
+docker compose up --build -d
+docker compose logs -f worker
+```
+
+Default Compose binds REST to localhost and shares a persistent SQLite volume. It starts one worker; MCP is a separate local stdio process. For containerized MCP, configure a client to run the service executable inside a container with the same database.
+
+## Quota and compliance
+
+- YouTube changed mostPopular on July 21, 2025. It no longer represents the old general Trending page: see [revision history](https://developers.google.com/youtube/data/revision_history).
+- Local persistent quota ceilings are 100 search requests and 10,000 other requests per Pacific calendar day; per-run caps also apply and include retry attempts. These are protective local counters, not the Google Cloud project's authoritative quota. Other clients, different projects, endpoint-specific limits or provider changes can affect real usage. With 4 countries and 1 keyword, 1 page per region, hourly search can use 96 calls/day. Larger configurations may skip scopes when a cap is reached; tune interval, countries and keywords accordingly.
+- Google Trends official interest-over-time API is [alpha / application-based](https://developers.google.com/search/apis/trends). This project uses [Trending Now RSS](https://support.google.com/trends/answer/3076011) instead, without pretending to provide historical keyword interest or YouTube search volume.
+- YouTube API data is expired after at most 29 days by default. Worker prunes on collection and every 15 minutes; reads filter expired records even when the worker is offline. Run trend-research prune regularly if not running the scheduler. Ensure database backups, logs, exports, downstream clients and the legacy scraper comply with the applicable retention and deletion policies as well.
+- YouTube [developer policies](https://developers.google.com/youtube/terms/developer-policies) and [additional derived metrics rules](https://developers.google.com/youtube/terms/derived-metrics-policy) restrict custom analytics. Only set YOUTUBE_DERIVED_METRICS_APPROVED=true after obtaining explicit approval for the specific use case and confirming that the metrics and storage are permitted. The environment variable is a local operator assertion, not a mechanism that grants approval. Do not infer derived metrics downstream without the required permission either.
+- Keep source labels separate and follow YouTube attribution/branding, privacy, deletion and other obligations before external deployment. For Google Trends, attribute data to Google Trends. This is a local research MVP, not a certified compliant production deployment.
+
+## Tests
+
+```bash
+pip install -e '.[dev]'
+python -m pytest -q
+```
+
+Tests use mocked provider responses and temporary SQLite databases; no live key needed. Live YouTube/Google RSS, PostgreSQL and MCP client interoperability require separate smoke testing.
+
+## Legacy scraper
+
+The original scraper.py and country_codes.txt are preserved for reference. The tracked API-key placeholder was removed so new credentials are not accidentally tracked. If you use the old script, manually create api_key.txt (ignored by git); it has known outdated like/dislike logic and retention limitations. Prefer the new CLI.
+
+License: BSD-2-Clause; see LICENSE.
