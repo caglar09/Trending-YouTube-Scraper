@@ -38,8 +38,8 @@ Enable [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtu
 ```bash
 trend-research init
 trend-research collect
-# Terminal 1: continuous worker, immediate first run
-trend-research schedule
+# Terminal 1: persistent runner; create and enable jobs from the web UI
+trend-research worker
 # Terminal 2: local API
 uvicorn trend_research.api:app --host 127.0.0.1 --port 8000
 ```
@@ -109,17 +109,17 @@ Default Compose binds REST to localhost and shares a persistent SQLite volume. I
 The independent frontend is in `web/` (React 19, Vite and Material UI; no browser-side provider API key). Its Nginx reverse proxy calls the existing FastAPI service, which uses the same database as the collector and MCP. No database migration is needed.
 
 ```bash
-git switch feat/trend-web-dashboard
+git switch feat/managed-workers
 cp .env.example .env  # only if you do not already have .env
 # Set YOUTUBE_API_KEY and optionally DASHBOARD_REFRESH_TOKEN in .env.
 # Generate a random refresh token:
 python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
 docker compose up --build -d api web
-# Optional: start the existing automatic scheduler
+# Start the database-backed managed runner
 docker compose up -d worker
 ```
 
-Open http://127.0.0.1:8080. Without a worker the database may be empty until a manual/live collection. The existing worker interval is unchanged; configure COLLECTION_INTERVAL_MINUTES=1440 for a 24-hour interval, not a fixed time-of-day job.
+Open http://127.0.0.1:8080. Without a worker the database may be empty until a manual/live collection. Configure workers in the React Workers page. The legacy CLI scheduler should not run alongside the managed runner.
 
 - **Overview:** latest successful snapshot by source, country, category and optional keyword. Reload only reads the DB.
 - **Live discovery:** click Fetch live & save with the configured refresh token; requests the actual provider and persists the result. One page per request. Uses the same request ledger as the worker. Missing token disables live refresh (read-only dashboard). Provider failures are recorded; no stale fallback is called live.
@@ -130,6 +130,31 @@ Open http://127.0.0.1:8080. Without a worker the database may be empty until a m
 Dashboard endpoints: GET /v1/dashboard/config, GET /v1/dashboard/snapshots (scope query, limit/offset), GET /v1/dashboard/snapshots/{batch_id}, POST /v1/dashboard/refresh (scope JSON and X-Refresh-Token header). Example refresh body: {"source":"youtube","region":"TR","kind":"chart","category":"0","query":""}. Only configured countries are available for live refresh. Existing snapshots can be inspected without a provider key. The token is never included in responses or browser storage.
 
 Local-only deployment: both published ports bind to loopback. The live token protects quota-consuming requests; read endpoints are not user-authenticated. Do not expose either service publicly without TLS, authentication, rate limiting and a production review. Use a single API process for the live refresh lock; cross-process quota limits are shared in the DB. The frontend and API can be independently built and restarted. For local frontend development, run the API on port 8000, then `cd web && npm ci && npm run dev`; Vite proxies /api to the local backend. The production Docker build bundles the React app and serves it through Nginx. The optional WEB_AUTH_USER/WEB_AUTH_PASSWORD environment variables enable HTTP Basic authentication at Nginx (use HTTPS outside localhost).
+
+## Managed workers
+
+The React Workers screen includes summary metrics, job cards, configuration dialogs, execution history and snapshot links. The UI polls runner/job state every five seconds. Dependency versions are locked with package-lock.json; frontend builds use npm ci.
+
+Start all three services with `docker compose up --build -d`. Open the Workers screen at http://127.0.0.1:8080. For non-Docker use `trend-research worker` in a separate terminal with the same DATABASE_URL as the API. The runner stays online even when all jobs are paused. It uses the existing refresh token for UI mutations; no Docker socket access or browser-side provider credentials.
+
+Each worker is a persistent job with a name and one collection scope (YouTube chart, YouTube keyword, or Google Trends country). Create separate jobs for multiple scopes. Select an interval of 15 minutes to 7 days, or a daily HH:MM in an IANA timezone. New jobs start paused; Enable schedules the first future occurrence. Run now queues a one-off even if paused. Pause disables future scheduled runs and clears queued manual work; already-running work finishes normally. Edit requires no queued or running work; Delete archives the job, preserving its history until retention expires.
+
+The separate runner polls every 5 seconds, runs one job at a time, uses a database singleton lease with a heartbeat, and coalesces missed interval/daily occurrences (no catch-up flood). A manual run before the next scheduled time does not reset it; a manual run when overdue satisfies that occurrence. Schedules are calculated from claim time, not completion. Daily times follow the chosen timezone and APScheduler DST behavior. If the runner is unavailable, queued work and schedule definitions remain in the DB. After lease expiry a replacement runner marks abandoned executions interrupted and does not blindly retry the same run. Lease recovery is best-effort under prolonged database/network partitions, not exactly-once execution. Restart the runner if its lease is lost. Graceful shutdown lets active work finish (Compose allows five minutes before forced termination).
+
+Worker executions write the same collection_runs, batches and observations used by Overview, Archive, REST and MCP, with the same persistent YouTube quota limits and configured page caps. Job execution history is retained within the configured retention window. The old `trend-research schedule` and `COLLECTION_INTERVAL_MINUTES` remain for legacy CLI use only; Compose now uses `trend-research worker`. No automatic migration of old interval configuration to jobs (create jobs in UI). New tables are created automatically; existing trend records remain unchanged.
+
+API: GET/POST /v1/workers, PUT/DELETE /v1/workers/{id}, POST /v1/workers/{id}/actions/{enable|pause|run}, GET /v1/workers/{id}/runs. Mutations require X-Refresh-Token. Read access remains local-only. A successful Run now response means queued, not completed. Runner heartbeat and execution status are independent of the browser. Do not expose publicly without authentication and deployment hardening.
+
+## Coolify deployment (production)
+
+1. Create a Git-based **Docker Compose** application in Coolify, repository `caglar09/Trending-YouTube-Scraper`.
+2. Select branch `feat/managed-workers` for the integrated preview (switch to `master` after the stacked PRs are merged). Base Directory `/`, Docker Compose Location `/compose.coolify.yaml`.
+3. Set runtime environment variables: `YOUTUBE_API_KEY` (optional if only Google Trends is used), `DASHBOARD_REFRESH_TOKEN` (random), `WEB_AUTH_USER` (default admin), `WEB_AUTH_PASSWORD` (strong password). Optionally override COUNTRIES and database settings. No committed .env file is needed.
+4. Assign a single HTTPS domain to the **web** service, with internal port 8080 (e.g. `https://trends.example.com:8080` in Coolify). Do not assign domains to api or worker. Nginx reverse proxies /api using service DNS; API keys are never embedded in the Vite bundle. The production stack publishes no host ports.
+5. Confirm the named `research-data` volume persists across deploys. SQLite is the default; for an external PostgreSQL instance, set the same DATABASE_URL for both backend services. Back up storage before changing volume names or migration strategy.
+6. Deploy. Verify web login, database connectivity, and runner heartbeat in Workers. Create jobs, configure schedules, enable them or click Run now. Nginx requires HTTP Basic authentication on web/API routes; the dashboard refresh token separately authorizes mutations. /healthz is an unauthenticated process health check. Use HTTPS (Basic credentials must never travel over plain HTTP).
+
+Generate independent secrets locally with `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`. Coolify's public domain routes to the internal port, not an exposed host port. See [Coolify Docker Compose documentation](https://coolify.io/docs/applications/builds/docker-compose). The worker runs one job at a time; scale-out is not supported.
 
 ## Quota and compliance
 

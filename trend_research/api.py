@@ -7,6 +7,7 @@ from .analysis import ApprovalRequired, derived, latest
 from .config import load_settings
 from .storage import Store
 from .dashboard import router as dashboard_router
+from .worker_api import router as worker_router
 
 
 def create_app(settings=None):
@@ -62,6 +63,7 @@ def create_app(settings=None):
             raise HTTPException(403, str(exc)) from None
 
     app.include_router(dashboard_router)
+    app.include_router(worker_router)
     return app
 
 

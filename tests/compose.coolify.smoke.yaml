@@ -1,0 +1,5 @@
+# CI-only loopback mapping to test the otherwise private production stack.
+services:
+  web:
+    ports:
+      - "127.0.0.1:18080:8080"
