@@ -1,56 +1,5 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
-  <title>Trend Observatory</title>
-  <link rel="stylesheet" href="styles.css">
-  <script src="app.js" defer></script>
-</head>
-<body>
-  <a class="skip" href="#main">Skip to content</a>
-  <aside class="sidebar">
-    <a class="brand" href="./"><span class="mark" aria-hidden="true">↗</span><span>Trend Observatory<small>Research workspace</small></span></a>
-    <nav aria-label="Workspace">
-      <button class="nav active" data-tab="latest" aria-pressed="true">Overview <span>01</span></button>
-      <button class="nav" data-tab="live" aria-pressed="false">Live discovery <span>02</span></button>
-      <button class="nav" data-tab="history" aria-pressed="false">Snapshot archive <span>03</span></button>
-      <button class="nav" data-tab="runs" aria-pressed="false">Collection runs <span>04</span></button>
-    </nav>
-    <div class="sidefoot"><span id="connection" class="connection">Connecting…</span><small>Shared database · Local workspace</small></div>
-  </aside>
-  <main id="main">
-    <header class="top"><span class="eyebrow">RESEARCH / TREND INTELLIGENCE</span><button id="reload" class="button secondary">Reload saved data</button></header>
-    <section class="hero"><div><h1 id="heading">Latest trends</h1><p id="intro">Explore the latest successful snapshot saved by your collection engine.</p></div><span id="mode" class="mode">DATABASE</span></section>
-    <section id="filters" class="panel filters" aria-label="Trend filters">
-      <label>Source<select id="source"><option value="youtube">YouTube Data API</option><option value="google_trends">Google Trends</option></select></label>
-      <label>Country<select id="region"><option value="US">US</option></select></label>
-      <label id="kind-field">Discovery<select id="kind"><option value="chart">Popular chart</option><option value="keyword">Keyword search</option></select></label>
-      <label id="category-field">Category<select id="category"><option value="0">All categories</option></select></label>
-      <label id="keyword-field" hidden>Keyword<input id="keyword" list="keywords" maxlength="500" placeholder="e.g. technology"><datalist id="keywords"></datalist></label>
-    </section>
-    <section id="live-panel" class="panel live-panel" hidden>
-      <div><h2>Fetch from provider</h2><p>Make a fresh provider request for the selected scope and save the result to the shared database. One page per request; quota limits apply.</p></div>
-      <label>Refresh token<input id="token" type="password" autocomplete="off" placeholder="DASHBOARD_REFRESH_TOKEN"></label>
-      <button id="live-fetch" class="button primary">Fetch live &amp; save</button>
-      <small id="live-help">The token stays in this page's memory and is never stored in browser storage.</small>
-    </section>
-    <div id="message" role="status" aria-live="polite" class="message" hidden></div>
-    <section id="metrics" class="metrics" aria-label="Snapshot summary">
-      <article class="panel metric"><span>Records in snapshot</span><strong id="total">—</strong><small id="total-label">Provider results</small></article>
-      <article class="panel metric"><span>Collected at (local time)</span><strong class="time" id="collected">—</strong><small id="age">No snapshot selected</small></article>
-      <article class="panel metric"><span>Data source</span><strong class="time" id="provider">YouTube</strong><small id="source-note">Provider chart, not a global rank</small></article>
-    </section>
-    <section id="archive-panel" class="panel archive" hidden>
-      <div class="section-title"><div><h2>Saved snapshots</h2><p>Choose a collection time to inspect its original records.</p></div><button id="older" class="button secondary" hidden>Load older</button></div>
-      <div id="archive-list" class="archive-list"></div>
-    </section>
-    <section class="panel results" id="results">
-      <div class="section-title"><div><h2 id="results-heading">Videos</h2><p id="result-note">Original provider metadata. Missing counts are unavailable, not zero.</p></div><label class="search">Filter results<input id="search" type="search" placeholder="Search titles, channels…"></label></div>
-      <div id="result-list"></div>
-    </section>
-    <footer>Provider positions reflect response order, not global rankings. Google Trends is web search interest, not YouTube search volume. <span id="retention"></span></footer>
-  </main>
-</body>
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="theme-color" content="#10182a"><title>Trend Observatory</title></head>
+<body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body>
 </html>

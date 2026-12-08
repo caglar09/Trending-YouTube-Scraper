@@ -106,7 +106,7 @@ Default Compose binds REST to localhost and shares a persistent SQLite volume. I
 
 ## Web dashboard
 
-The independent frontend is in `web/` (plain HTML, CSS and JavaScript; no npm build or browser-side API key). Its Nginx reverse proxy calls the existing FastAPI service, which uses the same database as the collector and MCP. No database migration is needed.
+The independent frontend is in `web/` (React 19, Vite and Material UI; no browser-side provider API key). Its Nginx reverse proxy calls the existing FastAPI service, which uses the same database as the collector and MCP. No database migration is needed.
 
 ```bash
 git switch feat/trend-web-dashboard
@@ -129,7 +129,7 @@ Open http://127.0.0.1:8080. Without a worker the database may be empty until a m
 
 Dashboard endpoints: GET /v1/dashboard/config, GET /v1/dashboard/snapshots (scope query, limit/offset), GET /v1/dashboard/snapshots/{batch_id}, POST /v1/dashboard/refresh (scope JSON and X-Refresh-Token header). Example refresh body: {"source":"youtube","region":"TR","kind":"chart","category":"0","query":""}. Only configured countries are available for live refresh. Existing snapshots can be inspected without a provider key. The token is never included in responses or browser storage.
 
-Local-only deployment: both published ports bind to loopback. The live token protects quota-consuming requests; read endpoints are not user-authenticated. Do not expose either service publicly without TLS, authentication, rate limiting and a production review. Use a single API process for the live refresh lock; cross-process quota limits are shared in the DB. The frontend and API can be independently built and restarted.
+Local-only deployment: both published ports bind to loopback. The live token protects quota-consuming requests; read endpoints are not user-authenticated. Do not expose either service publicly without TLS, authentication, rate limiting and a production review. Use a single API process for the live refresh lock; cross-process quota limits are shared in the DB. The frontend and API can be independently built and restarted. For local frontend development, run the API on port 8000, then `cd web && npm install && npm run dev`; Vite proxies /api to the local backend. The production Docker build bundles the React app and serves it through Nginx. The optional WEB_AUTH_USER/WEB_AUTH_PASSWORD environment variables enable HTTP Basic authentication at Nginx (use HTTPS outside localhost).
 
 ## Quota and compliance
 
