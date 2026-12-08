@@ -96,11 +96,11 @@ def refresh(request: Request, scope: Scope,
         refresh_lock.release()
 
 
-def collect_scope(store, scope):
+def collect_scope(store, scope, *, run_id=None, max_pages=1):
     store.prune()
     # Live collection is intentionally one page to bound interactive latency and quota.
-    settings = replace(store.settings, max_pages=1)
-    run_id, batch_id = store.start(), str(uuid4())
+    settings = replace(store.settings, max_pages=max_pages)
+    run_id, batch_id = run_id or store.start(), str(uuid4())
     provider = None
     counts = {"list": 0, "search": 0}
     status, errors = "failed", []

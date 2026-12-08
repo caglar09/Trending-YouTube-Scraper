@@ -10,7 +10,7 @@ from .storage import Store
 
 def main():
     parser = argparse.ArgumentParser(prog="trend-research")
-    parser.add_argument("command", choices=("init", "collect", "schedule", "prune"))
+    parser.add_argument("command", choices=("init", "collect", "schedule", "prune", "worker"))
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     settings = load_settings()
@@ -25,6 +25,9 @@ def main():
             print(json.dumps(result, ensure_ascii=False))
             if result["status"] != "success":
                 raise SystemExit(1)
+        elif args.command == "worker":
+            from .managed_worker import serve
+            serve(store)
         else:
             from apscheduler.schedulers.blocking import BlockingScheduler
             scheduler = BlockingScheduler(timezone="UTC")
