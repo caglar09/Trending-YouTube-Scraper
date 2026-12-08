@@ -122,3 +122,11 @@ def test_daily_budget(store):
         store.reserve("search")
     with pytest.raises(BudgetExhausted):
         store.reserve("search")
+
+
+def test_mcp_tools(store):
+    import asyncio
+    from trend_research.mcp_server import build_server
+    server = build_server(store)
+    names = {tool.name for tool in asyncio.run(server.list_tools())}
+    assert names == {"list_scopes", "youtube_videos", "google_trends", "youtube_analytics", "collection_status"}
