@@ -6,7 +6,7 @@ import uuid
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import (Column, ForeignKey, Index, Integer, JSON, MetaData, String, Table,
-                        UniqueConstraint, create_engine, delete, event, insert, select, update)
+                        UniqueConstraint, create_engine, delete, event, func, insert, select, update)
 from sqlalchemy.engine import make_url
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -88,8 +88,8 @@ class Store:
             c.execute(update(runs).where(runs.c.id == run_id).values(
                 finished_at=int(time.time()), status=status, errors=errors, request_counts=counts))
 
-    def save(self, run_id, source, region, kind, category, query, rows):
-        batch_id = str(uuid.uuid4())
+    def save(self, run_id, source, region, kind, category, query, rows, *, batch_id=None):
+        batch_id = batch_id or str(uuid.uuid4())
         stamp = int(time.time())
         key = "video_id" if source == "youtube" else "keyword"
         unique = {}
@@ -139,3 +139,30 @@ class Store:
             stmt = select(runs).where(runs.c.started_at > self.cutoff()).order_by(
                 runs.c.started_at.desc()).limit(limit)
             return [dict(row) for row in c.execute(stmt).mappings()]
+
+    def history(self, source, region, kind, category="0", query="", limit=30, offset=0):
+        count = select(func.count()).select_from(observations).where(
+            observations.c.batch_id == batches.c.id).correlate(batches).scalar_subquery()
+        stmt = select(batches, count.label("item_count")).where(
+            batches.c.source == source, batches.c.region == region.upper(),
+            batches.c.kind == kind, batches.c.category == category,
+            batches.c.query == query, batches.c.collected_at > self.cutoff()
+        ).order_by(batches.c.collected_at.desc(), batches.c.id.desc()).offset(offset).limit(limit + 1)
+        with self.engine.connect() as c:
+            rows = [dict(row) for row in c.execute(stmt).mappings()]
+        return {"items": rows[:limit], "next_offset": offset + limit if len(rows) > limit else None}
+
+    def snapshot_detail(self, batch_id):
+        with self.engine.connect() as c:
+            batch = c.execute(select(batches).where(
+                batches.c.id == batch_id, batches.c.collected_at > self.cutoff()
+            )).mappings().first()
+            if batch is None:
+                return None
+            rows = c.execute(select(observations.c.payload, observations.c.position).where(
+                observations.c.batch_id == batch_id
+            ).order_by(observations.c.position)).mappings()
+            return {"id": batch["id"], "run_id": batch["run_id"],
+                    "scope": {k: batch[k] for k in ("source", "region", "kind", "category", "query")},
+                    "collected_at": batch["collected_at"],
+                    "items": [{**row["payload"], "provider_position": row["position"]} for row in rows]}

@@ -12,6 +12,7 @@ flowchart TD
   C --> D[(SQLite or PostgreSQL)]
   D --> A[Read and analytics engine]
   A --> R[FastAPI REST]
+  R --> W[Separate dashboard / Nginx]
   A --> M[Local stdio MCP]
 ```
 
@@ -19,7 +20,7 @@ flowchart TD
 - Google Trends: official Trending Now RSS per country. This measures Google web search trends, not YouTube search volume; source attribution is preserved.
 - Storage: collection runs, successful scope batches (including empty responses), raw observations, daily local quota ledger. Latest reads never expose expired batches. SQLite is default; PostgreSQL is optional.
 - Custom analytics: observed view growth per hour, likes-plus-comments / views, candidate filters by velocity and channel subscriber count. Custom metrics are not YouTube metrics or predictions; disabled by default pending explicit approval.
-- Interfaces: read-only REST and local MCP; collection is handled separately by the CLI or scheduler. No video downloading, transcript scraping, UI or LLM integration.
+- Interfaces: REST, local MCP and a separate web dashboard. The dashboard reads existing snapshots and can request a token-protected, single-scope live collection. No video downloading, transcript scraping or LLM integration.
 
 ## Local setup (Python 3.11+)
 
@@ -101,7 +102,34 @@ docker compose up --build -d
 docker compose logs -f worker
 ```
 
-Default Compose binds REST to localhost and shares a persistent SQLite volume. It starts one worker; MCP is a separate local stdio process. For containerized MCP, configure a client to run the service executable inside a container with the same database.
+Default Compose binds REST to localhost and shares a persistent SQLite volume. It starts one worker and a separate Nginx dashboard; MCP is a separate local stdio process. For containerized MCP, configure a client to run the service executable inside a container with the same database.
+
+## Web dashboard
+
+The independent frontend is in `web/` (React 19, Vite and Material UI; no browser-side provider API key). Its Nginx reverse proxy calls the existing FastAPI service, which uses the same database as the collector and MCP. No database migration is needed.
+
+```bash
+git switch feat/trend-web-dashboard
+cp .env.example .env  # only if you do not already have .env
+# Set YOUTUBE_API_KEY and optionally DASHBOARD_REFRESH_TOKEN in .env.
+# Generate a random refresh token:
+python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
+docker compose up --build -d api web
+# Optional: start the existing automatic scheduler
+docker compose up -d worker
+```
+
+Open http://127.0.0.1:8080. Without a worker the database may be empty until a manual/live collection. The existing worker interval is unchanged; configure COLLECTION_INTERVAL_MINUTES=1440 for a 24-hour interval, not a fixed time-of-day job.
+
+- **Overview:** latest successful snapshot by source, country, category and optional keyword. Reload only reads the DB.
+- **Live discovery:** click Fetch live & save with the configured refresh token; requests the actual provider and persists the result. One page per request. Uses the same request ledger as the worker. Missing token disables live refresh (read-only dashboard). Provider failures are recorded; no stale fallback is called live.
+- **Snapshot archive:** paginated retained snapshots, including successful empty results; choose a timestamp to view original metadata.
+- **Collection runs:** recent scheduled/manual/on-demand run outcomes, timestamps, request counts and errors.
+- YouTube and Google Trends remain separate. No inferred viral ranking or derived engagement metrics are displayed. Provider update frequency determines freshness; this is not a streaming feed.
+
+Dashboard endpoints: GET /v1/dashboard/config, GET /v1/dashboard/snapshots (scope query, limit/offset), GET /v1/dashboard/snapshots/{batch_id}, POST /v1/dashboard/refresh (scope JSON and X-Refresh-Token header). Example refresh body: {"source":"youtube","region":"TR","kind":"chart","category":"0","query":""}. Only configured countries are available for live refresh. Existing snapshots can be inspected without a provider key. The token is never included in responses or browser storage.
+
+Local-only deployment: both published ports bind to loopback. The live token protects quota-consuming requests; read endpoints are not user-authenticated. Do not expose either service publicly without TLS, authentication, rate limiting and a production review. Use a single API process for the live refresh lock; cross-process quota limits are shared in the DB. The frontend and API can be independently built and restarted. For local frontend development, run the API on port 8000, then `cd web && npm ci && npm run dev`; Vite proxies /api to the local backend. The production Docker build bundles the React app and serves it through Nginx. The optional WEB_AUTH_USER/WEB_AUTH_PASSWORD environment variables enable HTTP Basic authentication at Nginx (use HTTPS outside localhost).
 
 ## Quota and compliance
 

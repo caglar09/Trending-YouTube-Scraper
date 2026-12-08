@@ -39,6 +39,7 @@ class Settings:
     interval_minutes: int = 60
     retention_days: int = 29
     derived_approved: bool = False
+    dashboard_refresh_token: str = ""
 
 
 def load_settings():
@@ -65,4 +66,5 @@ def load_settings():
         interval_minutes=integer("COLLECTION_INTERVAL_MINUTES", 60, 15, 1440),
         retention_days=integer("RETENTION_DAYS", 29, 1, 29),
         derived_approved=flag("YOUTUBE_DERIVED_METRICS_APPROVED"),
+        dashboard_refresh_token=os.getenv("DASHBOARD_REFRESH_TOKEN", "").strip(),
     )
