@@ -28,9 +28,10 @@ function selectOptions(id, values, label, fallback){
 }
 function updateOptions(){
   const c=state.config||{}, all=state.scopes;
-  const regions=[...new Set([...(c.countries||[]),...all.map(s=>s.region),"US"])]; 
+  const regions=[...new Set([...(c.countries||[]),...all.map(s=>s.region)])];
+  if(!regions.length)regions.push("US"); 
   selectOptions("region",regions,v=>{try{return v+" · "+new Intl.DisplayNames(["en"],{type:"region"}).of(v);}catch{return v;}},"US");
-  const categories=[...new Set(["0",...Object.keys(labels),...(c.categories||[]),...all.filter(s=>s.source==="youtube").map(s=>s.category)])];
+  const categories=[...new Set(["0",...Object.keys(labels),...(c.categories||[]),...(c.search_category?[c.search_category]:[]),...all.filter(s=>s.source==="youtube").map(s=>s.category)])];
   selectOptions("category",categories,v=>(labels[v]||"Category "+v),"0");
   $("keywords").replaceChildren(...[...new Set([...(c.keywords||[]),...all.filter(s=>s.query).map(s=>s.query)])].map(v=>{const e=node("option");e.value=v;return e;}));
 }
@@ -123,8 +124,9 @@ async function load({older=false,forceSaved=false}={}){
   finally{if(seq===state.generation){state.busy=false;syncControls();renderArchive();}}
 }
 async function live(){
-  const s=scope(), seq=++state.generation, token=$("token").value;
+  const s=scope(), token=$("token").value;
   if(!token){showMessage("Enter your dashboard refresh token.",true);return;}
+  const seq=++state.generation;
   state.liveBusy=true;state.busy=false;state.snapshot=null;renderResults();syncControls();showMessage("Fetching from provider and saving snapshot…");
   try{
     const snap=await api("/v1/dashboard/refresh",{method:"POST",headers:{"Content-Type":"application/json","X-Refresh-Token":token},body:JSON.stringify(s)});
@@ -134,18 +136,18 @@ async function live(){
   finally{state.liveBusy=false;syncControls();}
 }
 let keywordTimer;
-for(const id of ["source","region","kind","category"]){$(id).addEventListener("change",()=>{syncControls();load();});}
+for(const id of ["source","region","kind","category"]){$(id).addEventListener("change",()=>{if(id==="kind"&&$("kind").value==="keyword"&&state.config?.search_category)$("category").value=state.config.search_category;syncControls();load();});}
 $("keyword").addEventListener("input",()=>{clearTimeout(keywordTimer);++state.generation;state.busy=false;state.snapshot=null;state.history=[];state.offset=null;renderResults();renderArchive();syncControls();keywordTimer=setTimeout(()=>load(),350);});
 $("search").addEventListener("input",renderResults);
-$("reload").addEventListener("click",()=>load({forceSaved:true}));
+$("reload").addEventListener("click",()=>state.config?load({forceSaved:true}):boot());
 $("older").addEventListener("click",()=>load({older:true}));
 $("live-fetch").addEventListener("click",live);
 document.querySelectorAll("[data-tab]").forEach(b=>b.addEventListener("click",()=>{clearTimeout(keywordTimer);state.tab=b.dataset.tab;$("search").value="";syncControls();load();}));
 async function boot(){
   try{
     const [health, config, scopes]=await Promise.all([api("/health"),api("/v1/dashboard/config"),api("/v1/scopes")]);
-    state.config=config;state.scopes=scopes;$("connection").textContent=health.status==="ok"?"● Database connected":"Database unavailable";
-    $("retention").textContent="Retention: "+config.retention_days+" days.";updateOptions();syncControls();await load();
+    const first=!state.config;state.config=config;state.scopes=scopes;$("connection").classList.remove("off");$("connection").textContent=health.status==="ok"?"● Database connected":"Database unavailable";
+    $("retention").textContent="Retention: "+config.retention_days+" days.";updateOptions();if(first&&config.countries.length)$("region").value=config.countries[0];syncControls();await load();
   }catch(e){$("connection").textContent="● Connection failed";$("connection").classList.add("off");showMessage("API unavailable: "+e.message,true);renderResults();}
 }
 boot();

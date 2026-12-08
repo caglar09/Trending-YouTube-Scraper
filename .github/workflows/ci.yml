@@ -25,7 +25,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: node --check web/app.js
-      - run: cp .env.example .env
+      - run: |
+          cp .env.example .env
+          echo DASHBOARD_REFRESH_TOKEN=ci-local-token >> .env
       - run: docker compose config -q
       - run: docker compose up --build -d api web
       - name: Verify dashboard and proxy
@@ -39,6 +41,14 @@ jobs:
             sleep 2
           done
           exit 1
+      - name: Seed shared database
+        run: docker compose exec -T api python - < tests/seed_dashboard.py
+      - name: Install browser test dependency
+        run: |
+          npm install --prefix "$RUNNER_TEMP/trend-browser" --no-package-lock playwright
+          "$RUNNER_TEMP/trend-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Browser workflow smoke tests
+        run: NODE_PATH="$RUNNER_TEMP/trend-browser/node_modules" node tests/web_smoke.cjs
       - if: failure()
         run: docker compose logs api web
       - if: always()
