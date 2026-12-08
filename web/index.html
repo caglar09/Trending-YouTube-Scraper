@@ -7,6 +7,7 @@
   <title>Trend Observatory</title>
   <link rel="stylesheet" href="styles.css">
   <script src="app.js" defer></script>
+  <script src="workers.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -16,6 +17,7 @@
       <button class="nav active" data-tab="latest" aria-pressed="true">Overview <span>01</span></button>
       <button class="nav" data-tab="live" aria-pressed="false">Live discovery <span>02</span></button>
       <button class="nav" data-tab="history" aria-pressed="false">Snapshot archive <span>03</span></button>
+      <button class="nav" data-tab="workers" aria-pressed="false">Workers <span>05</span></button>
       <button class="nav" data-tab="runs" aria-pressed="false">Collection runs <span>04</span></button>
     </nav>
     <div class="sidefoot"><span id="connection" class="connection">Connecting…</span><small>Shared database · Local workspace</small></div>
@@ -49,6 +51,32 @@
     <section class="panel results" id="results">
       <div class="section-title"><div><h2 id="results-heading">Videos</h2><p id="result-note">Original provider metadata. Missing counts are unavailable, not zero.</p></div><label class="search">Filter results<input id="search" type="search" placeholder="Search titles, channels…"></label></div>
       <div id="result-list"></div>
+    </section>
+    <section id="workers-panel" hidden>
+      <div class="panel worker-overview">
+        <div><h2>Runner service</h2><p id="runner-state" role="status">Checking worker service…</p><small id="runner-seen"></small></div>
+        <label>Management token<input id="worker-token" type="password" autocomplete="off" placeholder="DASHBOARD_REFRESH_TOKEN"></label>
+        <button id="worker-new" class="button primary">New worker</button>
+      </div>
+      <p id="worker-message" class="message" role="status" hidden></p>
+      <form id="worker-form" class="panel worker-form" hidden>
+        <div class="section-title"><div><h2 id="worker-form-title">Create worker</h2><p>Choose a source and schedule. New workers are paused until enabled.</p></div><button id="worker-cancel" type="button" class="button secondary">Cancel</button></div>
+        <div class="worker-fields">
+          <label>Worker name<input id="worker-name" required maxlength="100" placeholder="Daily Türkiye trends"></label>
+          <label>Source<select id="worker-source"><option value="youtube">YouTube Data API</option><option value="google_trends">Google Trends</option></select></label>
+          <label>Country<select id="worker-region"></select></label>
+          <label id="worker-kind-field">Discovery<select id="worker-kind"><option value="chart">Popular chart</option><option value="keyword">Keyword search</option></select></label>
+          <label id="worker-category-field">Category<select id="worker-category"></select></label>
+          <label id="worker-query-field" hidden>Keyword<input id="worker-query" maxlength="500" placeholder="technology"></label>
+          <label>Schedule<select id="worker-mode"><option value="interval">Repeat every</option><option value="daily">Every day at</option></select></label>
+          <label id="worker-interval-field">Interval (minutes, 15–10080)<input id="worker-interval" type="number" min="15" max="10080" value="60"></label>
+          <label id="worker-time-field" hidden>Daily time<input id="worker-time" type="time" value="09:00"></label>
+          <label id="worker-zone-field" hidden>Timezone (IANA)<input id="worker-zone" value="Europe/Istanbul" maxlength="100" placeholder="Europe/Istanbul"></label>
+        </div>
+        <div class="worker-actions"><button id="worker-save" class="button primary" type="submit">Save worker</button></div>
+      </form>
+      <section class="panel results worker-list-panel"><div class="section-title"><div><h2>Configured workers</h2><p>Jobs persist across restarts. Run now queues one execution. Pause stops future runs, not active work.</p></div></div><div id="worker-list"></div></section>
+      <section id="worker-history" class="panel results" hidden><div class="section-title"><div><h2 id="worker-history-title">Worker execution history</h2><p>Recent executions and stored snapshots.</p></div><button id="worker-history-close" class="button secondary">Close</button></div><div id="worker-history-list"></div></section>
     </section>
     <footer>Provider positions reflect response order, not global rankings. Google Trends is web search interest, not YouTube search volume. <span id="retention"></span></footer>
   </main>

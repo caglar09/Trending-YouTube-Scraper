@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: node --check web/app.js
+      - run: node --check web/app.js && node --check web/workers.js
       - run: |
           cp .env.example .env
           echo DASHBOARD_REFRESH_TOKEN=ci-local-token >> .env
@@ -49,7 +49,15 @@ jobs:
           "$RUNNER_TEMP/trend-browser/node_modules/.bin/playwright" install --with-deps chromium
       - name: Browser workflow smoke tests
         run: NODE_PATH="$RUNNER_TEMP/trend-browser/node_modules" node tests/web_smoke.cjs
+      - name: Managed runner service heartbeat
+        run: |
+          docker compose up -d worker
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/api/v1/workers | python -c 'import json,sys; assert json.load(sys.stdin)["runner"]["online"]'; then exit 0; fi
+            sleep 2
+          done
+          exit 1
       - if: failure()
-        run: docker compose logs api web
+        run: docker compose logs api web worker
       - if: always()
         run: docker compose down -v

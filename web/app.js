@@ -5,7 +5,7 @@ const state = {tab:"latest", config:null, scopes:[], rows:[], snapshot:null, his
 const number = v => v == null ? "—" : new Intl.NumberFormat().format(v);
 const date = v => {if(v == null || v === "")return "—";const d=new Date(typeof v==="number"?v*1000:v);return Number.isNaN(d.getTime())?"—":d.toLocaleString();};
 const labels = {"0":"All categories","1":"Film & Animation","2":"Autos & Vehicles","10":"Music","15":"Pets & Animals","17":"Sports","19":"Travel & Events","20":"Gaming","22":"People & Blogs","23":"Comedy","24":"Entertainment","25":"News & Politics","26":"Howto & Style","27":"Education","28":"Science & Technology","29":"Nonprofits & Activism"};
-const descriptions={latest:["Latest trends","Explore the latest successful snapshot saved by your collection engine.","DATABASE"],live:["Live discovery","Query a provider now, then save the response to the shared database.","ON DEMAND"],history:["Snapshot archive","Browse previously collected results without consuming provider quota.","DATABASE"],runs:["Collection runs","Inspect scheduled and on-demand collection attempts, errors and request counts.","OPERATIONS"]};
+const descriptions={latest:["Latest trends","Explore the latest successful snapshot saved by your collection engine.","DATABASE"],live:["Live discovery","Query a provider now, then save the response to the shared database.","ON DEMAND"],history:["Snapshot archive","Browse previously collected results without consuming provider quota.","DATABASE"],runs:["Collection runs","Inspect scheduled and on-demand collection attempts, errors and request counts.","OPERATIONS"],workers:["Workers","Configure automated trend collection, schedules and execution history.","AUTOMATION"]};
 function node(tag, text, cls){const e=document.createElement(tag);if(text!=null)e.textContent=String(text);if(cls)e.className=cls;return e;}
 function showMessage(text, error=false){$("message").textContent=text||"";$("message").hidden=!text;$("message").classList.toggle("error",error);}
 async function api(path, options={}){
@@ -36,8 +36,9 @@ function updateOptions(){
   $("keywords").replaceChildren(...[...new Set([...(c.keywords||[]),...all.filter(s=>s.query).map(s=>s.query)])].map(v=>{const e=node("option");e.value=v;return e;}));
 }
 function syncControls(){
-  const s=scope(), runs=state.tab==="runs", live=state.tab==="live", history=state.tab==="history";
-  $("filters").hidden=runs;$("metrics").hidden=runs;$("live-panel").hidden=!live;$("archive-panel").hidden=!history;
+  const s=scope(), runs=state.tab==="runs", live=state.tab==="live", history=state.tab==="history", workers=state.tab==="workers";
+  $("workers-panel").hidden=!workers;$("results").hidden=workers;
+  $("filters").hidden=runs||workers;$("metrics").hidden=runs||workers;$("live-panel").hidden=!live;$("archive-panel").hidden=!history;
   $("kind-field").hidden=s.source!=="youtube";$("category-field").hidden=s.source!=="youtube";$("keyword-field").hidden=s.kind!=="keyword";
   const d=descriptions[state.tab];$("heading").textContent=d[0];$("intro").textContent=d[1];$("mode").textContent=d[2];
   document.querySelectorAll("[data-tab]").forEach(b=>{const yes=b.dataset.tab===state.tab;b.classList.toggle("active",yes);b.setAttribute("aria-pressed",String(yes));});
@@ -45,7 +46,7 @@ function syncControls(){
   const canRefresh=!!c?.refresh_enabled&&c.countries.includes(s.region)&&(s.source==="youtube"?c.youtube_enabled:c.google_enabled)&&valid(s);
   $("live-fetch").disabled=!canRefresh||state.liveBusy;
   $("live-help").textContent=!c?.refresh_enabled?"Live refresh disabled. Configure DASHBOARD_REFRESH_TOKEN on the server.":!canRefresh?"Choose a configured country, enabled provider and valid keyword.":"Token is kept in this page only. YouTube API key never enters the browser.";
-  $("reload").textContent=live?"Reload saved data":runs?"Reload runs":"Reload saved data";
+  $("reload").textContent=live?"Reload saved data":runs?"Reload runs":workers?"Reload workers":"Reload saved data";
   $("reload").disabled=state.busy||state.liveBusy;
 }
 function empty(container,text){container.replaceChildren(node("div",text,"empty"));}
@@ -103,6 +104,7 @@ async function loadSnapshot(id){
   finally{if(seq===state.generation){state.busy=false;syncControls();renderArchive();}}
 }
 async function load({older=false,forceSaved=false}={}){
+  if(state.tab==="workers"){++state.generation;state.busy=false;syncControls();showMessage("");return window.loadWorkers?.();}
   const seq=++state.generation, s=scope(), tab=state.tab;
   state.busy=true;syncControls();showMessage("Loading saved data…");
   if(!older){state.snapshot=null;state.history=[];state.offset=null;state.rows=[];renderResults();renderArchive();}
