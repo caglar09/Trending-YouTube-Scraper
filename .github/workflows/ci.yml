@@ -27,7 +27,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm --prefix web install --no-audit --no-fund
+      - run: npm --prefix web ci --no-audit --no-fund
       - run: npm --prefix web run build
       - run: |
           cp .env.example .env
@@ -53,6 +53,12 @@ jobs:
           "$RUNNER_TEMP/trend-browser/node_modules/.bin/playwright" install --with-deps chromium
       - name: Browser workflow smoke tests
         run: NODE_PATH="$RUNNER_TEMP/trend-browser/node_modules" node tests/web_smoke.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dashboard-and-workers-screenshots
+          path: test-screenshots/
+          if-no-files-found: ignore
       - name: Managed runner heartbeat
         run: |
           docker compose up -d worker
