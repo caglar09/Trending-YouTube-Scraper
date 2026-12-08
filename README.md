@@ -109,17 +109,17 @@ Default Compose binds REST to localhost and shares a persistent SQLite volume. I
 The independent frontend is in `web/` (plain HTML, CSS and JavaScript; no npm build or browser-side API key). Its Nginx reverse proxy calls the existing FastAPI service, which uses the same database as the collector and MCP. No database migration is needed.
 
 ```bash
-git switch feat/trend-web-dashboard
+git switch feat/managed-workers
 cp .env.example .env  # only if you do not already have .env
 # Set YOUTUBE_API_KEY and optionally DASHBOARD_REFRESH_TOKEN in .env.
 # Generate a random refresh token:
 python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
 docker compose up --build -d api web
-# Optional: start the existing automatic scheduler
+# Start the database-backed managed runner
 docker compose up -d worker
 ```
 
-Open http://127.0.0.1:8080. Without a worker the database may be empty until a manual/live collection. The existing worker interval is unchanged; configure COLLECTION_INTERVAL_MINUTES=1440 for a 24-hour interval, not a fixed time-of-day job.
+Open http://127.0.0.1:8080. Without a worker the database may be empty until a manual/live collection. Configure workers from the Workers screen; the legacy CLI schedule remains available but should not run alongside the managed runner.
 
 - **Overview:** latest successful snapshot by source, country, category and optional keyword. Reload only reads the DB.
 - **Live discovery:** click Fetch live & save with the configured refresh token; requests the actual provider and persists the result. One page per request. Uses the same request ledger as the worker. Missing token disables live refresh (read-only dashboard). Provider failures are recorded; no stale fallback is called live.
@@ -130,6 +130,18 @@ Open http://127.0.0.1:8080. Without a worker the database may be empty until a m
 Dashboard endpoints: GET /v1/dashboard/config, GET /v1/dashboard/snapshots (scope query, limit/offset), GET /v1/dashboard/snapshots/{batch_id}, POST /v1/dashboard/refresh (scope JSON and X-Refresh-Token header). Example refresh body: {"source":"youtube","region":"TR","kind":"chart","category":"0","query":""}. Only configured countries are available for live refresh. Existing snapshots can be inspected without a provider key. The token is never included in responses or browser storage.
 
 Local-only deployment: both published ports bind to loopback. The live token protects quota-consuming requests; read endpoints are not user-authenticated. Do not expose either service publicly without TLS, authentication, rate limiting and a production review. Use a single API process for the live refresh lock; cross-process quota limits are shared in the DB. The frontend and API can be independently built and restarted.
+
+## Managed workers
+
+Start all three services with `docker compose up --build -d`. Open the Workers screen at http://127.0.0.1:8080. For non-Docker use `trend-research worker` in a separate terminal with the same DATABASE_URL as the API. The runner stays online even when all jobs are paused. It uses the existing refresh token for UI mutations; no Docker socket access or browser-side provider credentials.
+
+Each worker is a persistent job with a name and one collection scope (YouTube chart, YouTube keyword, or Google Trends country). Create separate jobs for multiple scopes. Select an interval of 15 minutes to 7 days, or a daily HH:MM in an IANA timezone. New jobs start paused; Enable schedules the first future occurrence. Run now queues a one-off even if paused. Pause disables future scheduled runs and clears queued manual work; already-running work finishes normally. Edit requires no queued or running work; Delete archives the job, preserving its history until retention expires.
+
+The separate runner polls every 5 seconds, runs one job at a time, uses a database singleton lease with a heartbeat, and coalesces missed interval/daily occurrences (no catch-up flood). A manual run before the next scheduled time does not reset it; a manual run when overdue satisfies that occurrence. Schedules are calculated from claim time, not completion. Daily times follow the chosen timezone and APScheduler DST behavior. If the runner is unavailable, queued work and schedule definitions remain in the DB. After lease expiry a replacement runner marks abandoned executions interrupted and does not blindly retry the same run. Lease recovery is best-effort under prolonged database/network partitions, not exactly-once execution. Restart the runner if its lease is lost. Graceful shutdown lets active work finish (Compose allows five minutes before forced termination).
+
+Worker executions write the same collection_runs, batches and observations used by Overview, Archive, REST and MCP, with the same persistent YouTube quota limits and configured page caps. Job execution history is retained within the configured retention window. The old `trend-research schedule` and `COLLECTION_INTERVAL_MINUTES` remain for legacy CLI use only; Compose now uses `trend-research worker`. No automatic migration of old interval configuration to jobs (create jobs in UI). New tables are created automatically; existing trend records remain unchanged.
+
+API: GET/POST /v1/workers, PUT/DELETE /v1/workers/{id}, POST /v1/workers/{id}/actions/{enable|pause|run}, GET /v1/workers/{id}/runs. Mutations require X-Refresh-Token. Read access remains local-only. A successful Run now response means queued, not completed. Runner heartbeat and execution status are independent of the browser. Do not expose publicly without authentication and deployment hardening.
 
 ## Quota and compliance
 

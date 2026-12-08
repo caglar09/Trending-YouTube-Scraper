@@ -17,7 +17,8 @@ services:
   worker:
     build: .
     env_file: .env
-    command: ["trend-research", "schedule"]
+    command: ["trend-research", "worker"]
+    stop_grace_period: 5m
     volumes:
       - research-data:/app/data
     restart: unless-stopped

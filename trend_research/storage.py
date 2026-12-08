@@ -5,7 +5,7 @@ import time
 import uuid
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import (Column, ForeignKey, Index, Integer, JSON, MetaData, String, Table,
+from sqlalchemy import (Boolean, Column, ForeignKey, Index, Integer, JSON, MetaData, String, Table,
                         UniqueConstraint, create_engine, delete, event, func, insert, select, update)
 from sqlalchemy.engine import make_url
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -36,6 +36,38 @@ observations = Table("observations", metadata,
 quota = Table("youtube_request_budget", metadata,
     Column("day", String(10), primary_key=True), Column("group", String(10), primary_key=True),
     Column("used", Integer, nullable=False))
+
+worker_jobs = Table("worker_jobs", metadata,
+    Column("id", String(36), primary_key=True),
+    Column("name", String(100), nullable=False),
+    Column("scope", JSON, nullable=False),
+    Column("schedule", JSON, nullable=False),
+    Column("enabled", Boolean, nullable=False),
+    Column("archived", Boolean, nullable=False),
+    Column("queued", Boolean, nullable=False),
+    Column("next_run_at", Integer),
+    Column("active_run_id", String(36)),
+    Column("version", Integer, nullable=False),
+    Column("created_at", Integer, nullable=False),
+    Column("updated_at", Integer, nullable=False))
+Index("ix_worker_due", worker_jobs.c.archived, worker_jobs.c.enabled, worker_jobs.c.next_run_at)
+worker_executions = Table("worker_executions", metadata,
+    Column("id", String(36), primary_key=True),
+    Column("worker_id", ForeignKey("worker_jobs.id"), nullable=False),
+    Column("trigger", String(12), nullable=False),
+    Column("scope", JSON, nullable=False),
+    Column("started_at", Integer, nullable=False),
+    Column("finished_at", Integer),
+    Column("status", String(20), nullable=False),
+    Column("error", String(500)),
+    Column("snapshot_id", String(36)),
+    Column("item_count", Integer))
+Index("ix_worker_history", worker_executions.c.worker_id, worker_executions.c.started_at)
+worker_runtime = Table("worker_runtime", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("owner", String(36), nullable=False),
+    Column("lease_until", Integer, nullable=False),
+    Column("last_seen", Integer, nullable=False))
 
 
 class Store:
@@ -105,6 +137,8 @@ class Store:
     def prune(self):
         cutoff = self.cutoff()
         with self.engine.begin() as c:
+            c.execute(delete(worker_executions).where(
+                worker_executions.c.started_at <= cutoff, worker_executions.c.status != "running"))
             expired = select(batches.c.id).where(batches.c.collected_at <= cutoff)
             c.execute(delete(observations).where(observations.c.batch_id.in_(expired)))
             result = c.execute(delete(batches).where(batches.c.collected_at <= cutoff))
