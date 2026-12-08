@@ -31,7 +31,7 @@ def create_app(settings=None):
             app.state.store.close()
 
     app = FastAPI(title="YouTube Trend Research", version="0.1.0", lifespan=lifespan,
-                  description="Research API with read-only queries and token-protected dashboard refresh. Sources remain separate.")
+                  description="Research API with authenticated dashboard sessions. Sources remain separate.")
 
     @app.middleware("http")
     async def protect_api(request: Request, call_next):

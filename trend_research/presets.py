@@ -44,13 +44,11 @@ def seed(store, regions=None, verified=False):
             if not re.fullmatch("[A-Z]{2}", code):
                 continue
             statement = ins(region_catalog).values(code=code,name=str(name)[:150],verified_at=stamp if verified else None)
-            if verified:
-                statement = statement.on_conflict_do_update(index_elements=["code"],
-                    set_={"name":str(name)[:150],"verified_at":stamp})
-            else:
-                statement = statement.on_conflict_do_nothing(index_elements=["code"])
-            result = c.execute(statement)
+            result = c.execute(statement.on_conflict_do_nothing(index_elements=["code"]))
             added += result.rowcount
+            if verified:
+                from sqlalchemy import update
+                c.execute(update(region_catalog).where(region_catalog.c.code==code).values(name=str(name)[:150],verified_at=stamp))
     return added
 
 
