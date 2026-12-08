@@ -1,4 +1,6 @@
 const assert = require("node:assert/strict");
+const fs=require('node:fs');
+fs.mkdirSync('test-screenshots',{recursive:true});
 const { chromium } = require("playwright");
 (async () => {
   const browser = await chromium.launch({headless:true});
@@ -8,6 +10,7 @@ const { chromium } = require("playwright");
     await page.goto('http://127.0.0.1:8080/');
     await page.getByText('Latest fixture',{exact:true}).waitFor();
     assert.equal(await page.locator('#region').inputValue(),'TR');
+    await page.screenshot({path:'test-screenshots/overview.png',fullPage:true});
     await page.getByRole('button',{name:'Table view'}).click();
     await page.getByText('Latest fixture',{exact:true}).waitFor();
     await page.locator('#search').fill('nonexistent');
@@ -37,6 +40,7 @@ const { chromium } = require("playwright");
     await page.getByRole('button',{name:'Overview',exact:true}).click();
     await page.getByText('Fixture search',{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    await page.screenshot({path:'test-screenshots/mobile.png',fullPage:true});
     assert.deepEqual(errors,[]);
     console.log('React browser smoke passed');
   } finally {await browser.close();}
