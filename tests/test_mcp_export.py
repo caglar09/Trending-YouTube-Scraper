@@ -60,13 +60,25 @@ def test_remote_mcp_protocol_and_live_opt_in(tmp_path,monkeypatch):
         assert "Türkiye" in str(result)
         result=call(c,"tools/call",{"name":"fetch_live_trends","arguments":{"scope":{"source":"google_trends","region":"TR","kind":"trending"}}})
         assert result["isError"]
-    with TestClient(create_app(settings(tmp_path,mcp_live_enabled=True))) as c:
-        fake=Mock()
-        fake.trending.return_value=[{"keyword":"Live fixture"}]
-        monkeypatch.setattr("trend_research.dashboard.GoogleTrends",lambda:fake)
-        result=call(c,"tools/call",{"name":"fetch_live_trends","arguments":{"scope":{"source":"google_trends","region":"TR","kind":"trending"}}})
+    with TestClient(create_app(settings(tmp_path,mcp_live_enabled=True,google_daily_requests=1))) as c:
+        # Exercise the real provider and shared quota guard, not a constructor fake.
+        session=Mock()
+        session.get.return_value=Mock(status_code=200,content=b'<rss><channel><item><title>Live fixture</title></item></channel></rss>')
+        monkeypatch.setattr("trend_research.providers.requests.Session",lambda:session)
+        args={"name":"fetch_live_trends","arguments":{"scope":{"source":"google_trends","region":"TR","kind":"trending"}}}
+        result=call(c,"tools/call",args)
         assert not result.get("isError",False),result
         assert query_records(c.app.state.store,Filters(text="Live fixture"))["items"]
+        result=call(c,"tools/call",args)
+        assert result["isError"] and "budget exhausted" in str(result),result
+        # Web refresh shares the same budget consumed by MCP.
+        assert c.post("/v1/auth/login",headers={"X-Requested-With":"TrendObservatory"},json={"username":"admin","password":"integration-password"}).status_code==200
+        blocked=c.post("/v1/dashboard/refresh",headers={"X-Requested-With":"TrendObservatory"},json=args["arguments"]["scope"])
+        assert blocked.status_code==429,blocked.text
+        assert session.get.call_count==1
+        assert len(query_records(c.app.state.store,Filters(text="Live fixture"))["items"])==1
+        result=call(c,"tools/call",{"name":"export_csv","arguments":{"filters":{"text":"Live fixture"}}})
+        assert not result.get("isError",False) and "Live fixture" in str(result)
 
 
 def test_unicode_text_search_existing_rows_and_pagination(tmp_path):

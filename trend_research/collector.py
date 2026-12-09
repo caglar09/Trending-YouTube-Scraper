@@ -10,8 +10,8 @@ def collect(settings, store, youtube=None, google=None):
     store.prune()
     run_id = store.start()
     errors, completed = [], 0
-    yt = youtube or YouTube(settings, reserve=store.reserve)
-    gt = google or GoogleTrends()
+    yt = youtube or YouTube(settings, reserve=store.reserve, block=store.block_provider)
+    gt = google or GoogleTrends(reserve=store.reserve,block=store.block_provider)
 
     def task(source, region, kind, category, query, fetch):
         nonlocal completed
@@ -43,6 +43,7 @@ def collect(settings, store, youtube=None, google=None):
     finally:
         status = "partial" if errors and completed else "failed" if errors or not completed else "success"
         counts = dict(yt.calls)
+        if isinstance(getattr(gt,"calls",None),int): counts["google"]=gt.calls
         store.finish(run_id, status, errors, counts)
         if youtube is None:
             yt.close()

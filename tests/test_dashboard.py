@@ -87,7 +87,7 @@ def test_google_and_scope_validation(tmp_path, monkeypatch):
     s = replace(settings(tmp_path), api_key="")
     fake = Mock()
     fake.trending.return_value = [{"keyword": "Example", "approx_traffic": "20K+"}]
-    monkeypatch.setattr("trend_research.dashboard.GoogleTrends", lambda: fake)
+    monkeypatch.setattr("trend_research.dashboard.GoogleTrends", lambda *a, **kw: fake)
     with TestClient(create_app(s)) as c:
         google = {"source":"google_trends","region":"tr","kind":"trending","category":"0","query":""}
         assert c.post("/v1/dashboard/refresh", json=google, headers=HEADERS).json()["items"][0]["keyword"] == "Example"

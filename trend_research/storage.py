@@ -1,5 +1,5 @@
 """Shared SQLite/PostgreSQL storage. Timestamps are UTC Unix seconds."""
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 import time
 import uuid
@@ -35,6 +35,13 @@ observations = Table("observations", metadata,
     Column("position", Integer, nullable=False), Column("payload", JSON, nullable=False))
 quota = Table("youtube_request_budget", metadata,
     Column("day", String(10), primary_key=True), Column("group", String(10), primary_key=True),
+    Column("used", Integer, nullable=False))
+
+provider_cooldown = Table("provider_cooldown", metadata,
+    Column("provider", String(20), primary_key=True),
+    Column("until", Integer, nullable=False))
+google_minute_budget = Table("google_minute_budget", metadata,
+    Column("minute", Integer, primary_key=True),
     Column("used", Integer, nullable=False))
 
 worker_jobs = Table("worker_jobs", metadata,
@@ -125,18 +132,57 @@ class Store:
     def cutoff(self):
         return int(time.time()) - self.settings.retention_days * 86400
 
+    def quota_limits(self):
+        return {"search":max(0,min(100,self.settings.youtube_daily_search)),
+                "list":max(0,min(10000,self.settings.youtube_daily_list)),
+                "google":max(0,min(5000,self.settings.google_daily_requests))}
+
     def reserve(self, group):
-        # Persistent project-local safety ceiling. Retries consume budget too.
-        day = datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
-        cap = 100 if group == "search" else 10000
-        dialect_insert = sqlite_insert if self.engine.dialect.name == "sqlite" else pg_insert
+        """Atomic shared reservation, before every outbound attempt (including retries)."""
+        caps=self.quota_limits()
+        if group not in caps:
+            raise ValueError("Unknown provider quota group")
+        now=int(time.time())
+        day=datetime.fromtimestamp(now,ZoneInfo("America/Los_Angeles")).date().isoformat()
+        cap=caps[group]
+        provider="google" if group=="google" else "youtube"
+        dialect_insert=sqlite_insert if self.engine.dialect.name=="sqlite" else pg_insert
         with self.engine.begin() as c:
-            c.execute(dialect_insert(quota).values(day=day, group=group, used=0)
-                      .on_conflict_do_nothing(index_elements=["day", "group"]))
-            result = c.execute(update(quota).where(quota.c.day == day, quota.c.group == group,
-                                                    quota.c.used < cap).values(used=quota.c.used + 1))
-            if result.rowcount != 1:
-                raise BudgetExhausted(f"Local daily YouTube {group} budget exhausted")
+            blocked=c.execute(select(provider_cooldown.c.until).where(
+                provider_cooldown.c.provider.in_([provider,group]),
+                provider_cooldown.c.until>now)).scalars().first()
+            if blocked is not None:
+                raise BudgetExhausted(f"{provider} upstream cooldown active until {datetime.fromtimestamp(blocked,ZoneInfo('UTC')).isoformat()}")
+            c.execute(dialect_insert(quota).values(day=day,group=group,used=0)
+                .on_conflict_do_nothing(index_elements=["day","group"]))
+            if c.execute(update(quota).where(quota.c.day==day,quota.c.group==group,
+                    quota.c.used<cap).values(used=quota.c.used+1)).rowcount!=1:
+                raise BudgetExhausted(f"Local daily {group} budget exhausted (limit {cap})")
+            if group=="google":
+                minute=now//60
+                minute_cap=max(1,min(60,self.settings.google_minute_requests))
+                c.execute(dialect_insert(google_minute_budget).values(minute=minute,used=0)
+                    .on_conflict_do_nothing(index_elements=["minute"]))
+                if c.execute(update(google_minute_budget).where(google_minute_budget.c.minute==minute,
+                        google_minute_budget.c.used<minute_cap).values(used=google_minute_budget.c.used+1)).rowcount!=1:
+                    # The transaction also rolls back the daily reservation.
+                    raise BudgetExhausted(f"Google Trends RSS local minute limit reached ({minute_cap}); retry next minute")
+
+    def block_provider(self, group, seconds=None):
+        """Persist upstream throttling across API, worker and local MCP processes."""
+        now=int(time.time())
+        if seconds is None:
+            pacific=datetime.fromtimestamp(now,ZoneInfo("America/Los_Angeles"))
+            reset=(pacific+timedelta(days=1)).replace(hour=0,minute=0,second=0,microsecond=0)
+            until=int(reset.timestamp())
+        else:
+            until=now+max(1,min(86400,int(seconds)))
+        dialect_insert=sqlite_insert if self.engine.dialect.name=="sqlite" else pg_insert
+        with self.engine.begin() as c:
+            c.execute(dialect_insert(provider_cooldown).values(provider=group,until=until)
+                .on_conflict_do_nothing(index_elements=["provider"]))
+            c.execute(update(provider_cooldown).where(provider_cooldown.c.provider==group,
+                provider_cooldown.c.until<until).values(until=until))
 
     def start(self):
         run_id = str(uuid.uuid4())
@@ -167,6 +213,8 @@ class Store:
     def prune(self):
         cutoff = self.cutoff()
         with self.engine.begin() as c:
+            c.execute(delete(google_minute_budget).where(google_minute_budget.c.minute<int(time.time())//60-2))
+            c.execute(delete(provider_cooldown).where(provider_cooldown.c.until<=int(time.time())))
             c.execute(delete(auth_sessions).where(auth_sessions.c.expires_at <= int(time.time())))
             c.execute(delete(worker_executions).where(
                 worker_executions.c.started_at <= cutoff, worker_executions.c.status != "running"))

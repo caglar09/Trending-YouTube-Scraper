@@ -88,7 +88,7 @@ def build_server(store, remote=False):
 
     @mcp.tool()
     def fetch_live_trends(scope: Scope) -> dict:
-        """Explicitly request fresh provider data, consume provider quota and persist a new snapshot. One page. Requires operator opt-in for remote MCP."""
+        """Explicitly request fresh provider data, consume the shared provider quota and persist a new snapshot. One page. If budget is exhausted, use stored data instead. Requires operator opt-in for remote MCP."""
         if remote and not store.settings.mcp_live_enabled:
             raise ValueError("Remote live collection disabled; set MCP_LIVE_ENABLED=true")
         try:
@@ -133,7 +133,7 @@ def build_server(store, remote=False):
 
     @mcp.tool()
     def api_quota_usage() -> dict:
-        """Local YouTube request reservations and configured per-collection limits."""
+        """Shared local YouTube and Google RSS limits, reservations, cooldowns and per-collection limits. Google RSS caps are local policy, not official quotas."""
         return api_usage(store)
 
     @mcp.tool()

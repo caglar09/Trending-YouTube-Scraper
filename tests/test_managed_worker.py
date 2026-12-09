@@ -60,7 +60,7 @@ def test_scheduler_and_shared_snapshot(tmp_path, monkeypatch):
         assert claimed["id"] == job["id"]
         fake = Mock()
         fake.trending.return_value = [{"keyword":"Test trend","approx_traffic":"100+"}]
-        monkeypatch.setattr("trend_research.dashboard.GoogleTrends", lambda:fake)
+        monkeypatch.setattr("trend_research.dashboard.GoogleTrends", lambda *a, **kw: fake)
         execute_job(manager,"runner",claimed)
         history = manager.history(job["id"])
         assert history[0]["status"] == "success" and history[0]["trigger"] == "scheduled"

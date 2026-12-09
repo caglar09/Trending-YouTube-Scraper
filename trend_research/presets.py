@@ -76,7 +76,7 @@ def seed(store, regions=None, verified=False, source="youtube"):
 def sync_regions(store):
     if not store.settings.country_presets or not store.settings.api_key:
         return 0
-    client = YouTube(store.settings,reserve=store.reserve)
+    client = YouTube(store.settings,reserve=store.reserve,block=store.block_provider)
     try:
         data = client.get("i18nRegions",part="snippet",hl="en")
         regions = {item["snippet"]["gl"].upper():item["snippet"].get("name",item["snippet"]["gl"])

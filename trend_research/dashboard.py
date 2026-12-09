@@ -114,12 +114,12 @@ def collect_scope(store, scope, *, run_id=None, max_pages=1):
     status, errors = "failed", []
     try:
         if scope.source == "youtube":
-            provider = YouTube(settings, reserve=store.reserve)
+            provider = YouTube(settings, reserve=store.reserve, block=store.block_provider)
             counts = provider.calls
             rows = (provider.chart(scope.region, scope.category) if scope.kind == "chart"
                     else provider.search(scope.region, scope.query, scope.category))
         else:
-            provider = GoogleTrends()
+            provider = GoogleTrends(reserve=store.reserve, block=store.block_provider)
             rows = provider.trending(scope.region)
         store.save(run_id, **scope.model_dump(), rows=rows, batch_id=batch_id)
         status = "success"
@@ -130,6 +130,8 @@ def collect_scope(store, scope, *, run_id=None, max_pages=1):
         raise HTTPException(code, message) from None
     finally:
         try:
+            if scope.source=="google_trends" and isinstance(getattr(provider,"calls",None),int):
+                counts["google"]=provider.calls
             store.finish(run_id, status, errors, dict(counts))
         finally:
             if provider is not None:

@@ -1,6 +1,7 @@
 """Provider clients; no browser scraping or private endpoints."""
 from datetime import datetime, timedelta, timezone
 import time
+from email.utils import parsedate_to_datetime
 
 from defusedxml import ElementTree
 import requests
@@ -14,7 +15,7 @@ class BudgetExhausted(ProviderError):
     pass
 
 
-def request(session, url, params, *, attempts=3, before_attempt=lambda: None):
+def request(session, url, params, *, attempts=3, before_attempt=lambda: None, on_throttle=None, youtube=False):
     # Do not expose requests exceptions or response URLs: they may contain the API key.
     for attempt in range(attempts):
         before_attempt()
@@ -25,7 +26,30 @@ def request(session, url, params, *, attempts=3, before_attempt=lambda: None):
             status = 0
         if status == 200:
             return response
-        if status not in (0, 429, 500, 502, 503, 504) or attempt == attempts - 1:
+        # Do not retry explicit quota/rate-limit rejection. Persist a cooldown
+        # when configured, and never expose upstream response text or API keys.
+        reason=None
+        if youtube and status==403:
+            try:
+                reasons={x.get("reason") for x in response.json().get("error",{}).get("errors",[])}
+                if reasons & {"quotaExceeded","dailyLimitExceeded","dailyLimitExceededUnreg"}:
+                    reason="daily"
+                elif reasons & {"rateLimitExceeded","userRateLimitExceeded"}:
+                    reason="rate"
+            except (ValueError,AttributeError,TypeError):
+                pass
+        if status==429 or reason:
+            retry_after=0
+            try:
+                retry_after=int(response.headers.get("Retry-After",0))
+            except (ValueError,TypeError):
+                try:
+                    retry_after=max(0,int((parsedate_to_datetime(response.headers.get('Retry-After'))-datetime.now(timezone.utc)).total_seconds()))
+                except (ValueError,TypeError,AttributeError,OverflowError):
+                    pass
+            if on_throttle: on_throttle(reason or "rate",retry_after)
+            raise BudgetExhausted("Provider quota exhausted or rate limited; request stopped")
+        if status not in (0, 500, 502, 503, 504) or attempt == attempts - 1:
             raise ProviderError(f"Provider request failed (HTTP {status or 'network error'})")
         time.sleep(2 ** attempt)
     raise ProviderError("Provider request failed")
@@ -72,10 +96,11 @@ class YouTube:
     BASE = "https://www.googleapis.com/youtube/v3/"
     PART = "snippet,statistics,contentDetails"
 
-    def __init__(self, settings, session=None, reserve=None):
+    def __init__(self, settings, session=None, reserve=None, block=None):
         self.settings = settings
         self.session = session or requests.Session()
         self.reserve = reserve
+        self.block = block
         self.calls = {"list": 0, "search": 0}
         self.channel_cache = {}
 
@@ -94,9 +119,13 @@ class YouTube:
     def get(self, method, **params):
         if not self.settings.api_key:
             raise ProviderError("YOUTUBE_API_KEY is not configured")
+        if method not in ("search","videos","channels","i18nRegions"):
+            raise ProviderError("Unknown YouTube endpoint quota cost; request blocked")
+        group="search" if method=="search" else "list"
         response = request(self.session, self.BASE + method,
                            {**params, "key": self.settings.api_key},
-                           before_attempt=lambda: self._take(method))
+                           before_attempt=lambda: self._take(method), youtube=True,
+                           on_throttle=lambda reason,delay: self.block(group if reason=="daily" else "youtube",None if reason=="daily" else max(60,delay)) if self.block else None)
         try:
             data = response.json()
         except ValueError:
@@ -161,14 +190,22 @@ class YouTube:
 class GoogleTrends:
     URL = "https://trends.google.com/trending/rss"
 
-    def __init__(self, session=None):
+    def __init__(self, session=None, reserve=None, block=None):
         self.session = session or requests.Session()
+        self.reserve=reserve
+        self.block=block
+        self.calls=0
 
     def close(self):
         self.session.close()
 
+    def _take(self):
+        if self.reserve: self.reserve("google")
+        self.calls+=1
+
     def trending(self, region):
-        response = request(self.session, self.URL, {"geo": region})
+        response = request(self.session, self.URL, {"geo": region},before_attempt=self._take,
+            on_throttle=lambda reason,delay: self.block("google",max(900,delay)) if self.block else None)
         try:
             root = ElementTree.fromstring(response.content)
         except (ElementTree.ParseError, ValueError):
