@@ -172,11 +172,16 @@ def test_google_global_runner_saves_country_snapshot(settings,monkeypatch):
         assert manager.acquire("test-runner")
         job=manager.claim("test-runner")
         assert job["scope"]=={"source":"google_trends","region":"AL","kind":"trending","category":"0","query":""}
-        fake=Mock()
-        fake.trending.return_value=[{"keyword":"Google fixture","approx_traffic":"100+"}]
-        monkeypatch.setattr("trend_research.dashboard.GoogleTrends",lambda:fake)
+        # Mock only the HTTP boundary: the real provider must reserve quota.
+        session=Mock()
+        session.get.return_value=Mock(status_code=200,content=b'<rss><channel><item><title>Google fixture</title></item></channel></rss>')
+        monkeypatch.setattr("trend_research.providers.requests.Session",lambda:session)
         execute_job(manager,"test-runner",job)
-        fake.trending.assert_called_once_with("AL")
+        from trend_research.providers import GoogleTrends
+        from trend_research.intelligence import api_usage
+        session.get.assert_called_once_with(GoogleTrends.URL,params={"geo":"AL"},timeout=(5,20))
+        assert next(x for x in api_usage(store)["buckets"] if x["name"]=="google")["used"]==1
+        session.close.assert_called_once()
         result=next(x for x in get_group(store,"google_trends")["countries"] if x["code"]=="AL")["last_run"]
         assert result["status"]=="success"
         assert store.snapshot_detail(result["snapshot_id"])["items"][0]["keyword"]=="Google fixture"
