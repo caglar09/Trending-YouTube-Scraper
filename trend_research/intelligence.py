@@ -50,7 +50,7 @@ def coverage(store, source):
     return [{"region":code,"latest_at":saved.get(code),"fresh":bool(saved.get(code) and now-saved[code]<=86400)}
             for code in sorted(set(available_regions(store,source))|set(saved))]
 
-def google_topics(store, region=None, limit=30, max_age_hours=48):
+def google_topics(store, region=None, limit=30, max_age_hours=48, new_only=False):
     """New in latest comparable RSS snapshot, not measured search growth."""
     groups=latest_by_region(store,"google_trends",region,count=2)
     cutoff=int(time.time())-max_age_hours*3600
@@ -58,17 +58,19 @@ def google_topics(store, region=None, limit=30, max_age_hours=48):
     for code, snaps in groups.items():
         current=snaps[0]
         if current["collected_at"]<cutoff: continue
-        prior=snaps[1] if len(snaps)>1 and snaps[1]["collected_at"]<current["collected_at"] else None
+        prior=snaps[1] if len(snaps)>1 and snaps[1]["collected_at"]<current["collected_at"] and current["collected_at"]-snaps[1]["collected_at"]<=max_age_hours*3600 else None
         old={search_key(x["keyword"].strip()) for x in prior["items"]} if prior else set()
+        seen=set()
         for item in current["items"]:
             key=search_key(item["keyword"].strip())
-            if not key: continue
+            if not key or key in seen: continue
+            seen.add(key)
             topic=topics.setdefault(key,{"keyword":item["keyword"],"countries":[]})
             topic["countries"].append({"region":code,"approx_traffic":item.get("approx_traffic"),
                 "published_at":item.get("published_at"),"collected_at":current["collected_at"],
                 "snapshot_id":current["id"],"new":key not in old if prior else None,
                 "previous_collected_at":prior["collected_at"] if prior else None})
-    rows=sorted(topics.values(),key=lambda x:(-len(x["countries"]),x["keyword"].casefold()))
+    rows=sorted((x for x in topics.values() if not new_only or any(c['new'] is True for c in x['countries'])),key=lambda x:(-len(x["countries"]),x["keyword"].casefold()))
     return {"items":rows[:limit],"max_age_hours":max_age_hours,
         "countries_with_recent_data":sum(1 for snaps in groups.values() if snaps[0]["collected_at"]>=cutoff),
         "definition":"Exact normalized RSS keyword matches across recent country snapshots. New means absent from the immediately preceding snapshot, not a measured growth rate. Null means no comparable baseline."}

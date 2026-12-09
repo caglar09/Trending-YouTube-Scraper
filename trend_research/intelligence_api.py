@@ -15,8 +15,8 @@ def country(request: Request, region: str=Query("TR",pattern="^[A-Za-z]{2}$"),ca
     return country_detail(request.app.state.store,region,limit,category)
 
 @router.get("/topics")
-def topics(request: Request,region: str|None=Query(None,pattern="^[A-Za-z]{2}$"),limit: int=Query(50,ge=1,le=200),max_age_hours: int=Query(48,ge=1,le=168)):
-    return google_topics(request.app.state.store,region,limit,max_age_hours)
+def topics(request: Request,region: str|None=Query(None,pattern="^[A-Za-z]{2}$"),limit: int=Query(50,ge=1,le=200),max_age_hours: int=Query(48,ge=1,le=168),new_only: bool=False):
+    return google_topics(request.app.state.store,region,limit,max_age_hours,new_only)
 
 @router.get("/channel")
 def channel(request: Request,region: str=Query("TR",pattern="^[A-Za-z]{2}$"),channel_id: str=Query(min_length=1,max_length=100),limit: int=Query(50,ge=1,le=100),offset: int=Query(0,ge=0,le=1000000)):

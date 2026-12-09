@@ -120,10 +120,10 @@ def build_server(store, remote=False):
         return country_detail(store,region,limit,category)
 
     @mcp.tool()
-    def rising_google_topics(region: str|None=None,limit: int=30,max_age_hours: int=48) -> dict:
+    def rising_google_topics(region: str|None=None,limit: int=30,max_age_hours: int=48,new_only: bool=False) -> dict:
         """Google RSS keyword overlap and new appearances vs prior snapshots, not measured growth."""
         if not 1<=limit<=200 or not 1<=max_age_hours<=168: raise ValueError("Invalid bounds")
-        return google_topics(store,region,limit,max_age_hours)
+        return google_topics(store,region,limit,max_age_hours,new_only)
 
     @mcp.tool()
     def youtube_channel_history(region: str,channel_id: str,limit: int=50,offset: int=0) -> dict:
