@@ -31,6 +31,8 @@ jobs:
       - name: Check undefined frontend identifiers
         working-directory: web
         run: npx --yes --package=eslint@9.39.1 eslint --config eslint.config.mjs "src/**/*.{js,jsx}"
+      - name: Browser routing unit tests
+        run: node --test web/tests/navigation.test.js
       - run: npm --prefix web run build
       - run: |
           cp .env.example .env
