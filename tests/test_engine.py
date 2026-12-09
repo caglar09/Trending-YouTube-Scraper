@@ -129,4 +129,4 @@ def test_mcp_tools(store):
     from trend_research.mcp_server import build_server
     server = build_server(store)
     names = {tool.name for tool in asyncio.run(server.list_tools())}
-    assert names == {"list_scopes", "youtube_videos", "google_trends", "youtube_analytics", "collection_status", "list_sources", "list_countries", "search_trends", "get_latest_trends", "get_trend_history", "get_snapshot", "fetch_live_trends", "get_worker_status", "export_csv"}
+    assert names == {"list_scopes", "youtube_videos", "google_trends", "youtube_analytics", "collection_status", "list_sources", "list_countries", "search_trends", "get_latest_trends", "get_trend_history", "get_snapshot", "fetch_live_trends", "get_worker_status", "export_csv", "global_overview", "explore_country", "rising_google_topics", "youtube_channel_history", "api_quota_usage", "get_watchlist"}

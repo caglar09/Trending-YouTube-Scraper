@@ -16,6 +16,7 @@ class Filters(BaseModel):
     category: str | None = Field(None,pattern="^[0-9]{1,4}$")
     query: str | None = Field(None,max_length=500)
     text: str | None = Field(None,max_length=200)
+    channel_id: str | None = Field(None,max_length=100)
     from_ts: int | None = Field(None,ge=0)
     to_ts: int | None = Field(None,ge=0)
     snapshot_id: str | None = Field(None,pattern="^[0-9a-fA-F-]{36}$")
@@ -41,6 +42,7 @@ def query_records(store, filters, limit=100, offset=0):
     for key in ("source","region","kind","category","query"):
         value=getattr(filters,key)
         if value is not None: stmt=stmt.where(batches.c[key]==value)
+    if filters.channel_id: stmt=stmt.where(batches.c.source=="youtube", observations.c.payload["channel_id"].as_string()==filters.channel_id)
     if filters.snapshot_id: stmt=stmt.where(batches.c.id==filters.snapshot_id)
     if filters.from_ts is not None: stmt=stmt.where(batches.c.collected_at>=filters.from_ts)
     if filters.to_ts is not None: stmt=stmt.where(batches.c.collected_at<=filters.to_ts)
