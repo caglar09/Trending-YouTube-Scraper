@@ -1,6 +1,7 @@
 """Provider clients; no browser scraping or private endpoints."""
 from datetime import datetime, timedelta, timezone
 import time
+from email.utils import parsedate_to_datetime
 
 from defusedxml import ElementTree
 import requests
@@ -42,7 +43,10 @@ def request(session, url, params, *, attempts=3, before_attempt=lambda: None, on
             try:
                 retry_after=int(response.headers.get("Retry-After",0))
             except (ValueError,TypeError):
-                pass
+                try:
+                    retry_after=max(0,int((parsedate_to_datetime(response.headers.get('Retry-After'))-datetime.now(timezone.utc)).total_seconds()))
+                except (ValueError,TypeError,AttributeError,OverflowError):
+                    pass
             if on_throttle: on_throttle(reason or "rate",retry_after)
             raise BudgetExhausted("Provider quota exhausted or rate limited; request stopped")
         if status not in (0, 500, 502, 503, 504) or attempt == attempts - 1:

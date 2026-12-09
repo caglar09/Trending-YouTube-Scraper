@@ -34,7 +34,7 @@ def test_empty_overview_and_local_quota(tmp_path):
         store.reserve("search")
         store.reserve("list")
         result=api_usage(store)
-        assert {x["name"]:x["used"] for x in result["buckets"]}=={"search":1,"list":1}
+        assert {x["name"]:x["used"] for x in result["buckets"]}=={"search":1,"list":1,"google":0}
     finally: store.close()
 
 def test_google_overlap_new_baseline_and_staleness(tmp_path):
