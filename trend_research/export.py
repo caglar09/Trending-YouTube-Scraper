@@ -73,7 +73,7 @@ def query_records(store, filters, limit=100, offset=0):
 
 def search_key(value):
     # Canonically equivalent Unicode forms, including dotted Turkish I.
-    return unicodedata.normalize("NFC",value).casefold().replace("i\\u0307","i")
+    return unicodedata.normalize("NFC",value).casefold().replace("i\u0307","i")
 
 COLUMNS=("snapshot_id","source","region","kind","category","query","collected_at_utc","provider_position",
          "video_id","title","keyword","url","channel_id","channel_title","category_id","published_at",
