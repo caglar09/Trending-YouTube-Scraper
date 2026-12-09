@@ -56,6 +56,7 @@ def config(request: Request):
             "search_days": settings.search_days, "google_enabled": settings.google_enabled,
             "youtube_enabled": bool(settings.api_key),
             "refresh_enabled": bool(settings.auth_password or settings.dashboard_refresh_token),
+            "mcp": {"enabled":len(settings.mcp_token)>=32,"live_enabled":len(settings.mcp_token)>=32 and settings.mcp_live_enabled,"endpoint_path":"/mcp","transport":"Streamable HTTP","auth":"Bearer"},
             "retention_days": settings.retention_days,
             "interval_minutes": settings.interval_minutes}
 
