@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+from secrets import compare_digest
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -11,7 +12,9 @@ from .worker_api import router as worker_router
 from .auth import router as auth_router, authenticated, COOKIE, CSRF_HEADER, CSRF_VALUE, LoginLimiter
 from .presets import seed
 from starlette.concurrency import run_in_threadpool
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
+from .export import Filters, csv_data
+from .mcp_server import build_server
 
 
 def create_app(settings=None):
@@ -26,7 +29,10 @@ def create_app(settings=None):
         app.state.login_limiter = LoginLimiter()
         try:
             await run_in_threadpool(seed, app.state.store)
-            yield
+            server = build_server(app.state.store, remote=True)
+            app.state.mcp_app = server.streamable_http_app()
+            async with server.session_manager.run():
+                yield
         finally:
             app.state.store.close()
 
@@ -88,6 +94,34 @@ def create_app(settings=None):
         except ApprovalRequired as exc:
             raise HTTPException(403, str(exc)) from None
 
+    @app.get("/v1/export/csv")
+    def export_csv(request: Request, filters: Filters = Query(), limit: int = Query(10000,ge=1,le=10000), offset: int = Query(0,ge=0,le=1000000)):
+        result=csv_data(request.app.state.store,filters,limit,offset)
+        return Response("\ufeff"+result["csv"],media_type="text/csv",
+            headers={"Content-Disposition":'attachment; filename="trends.csv"',
+                     "X-Row-Count":str(result["row_count"]),
+                     "X-Next-Offset":"" if result["next_offset"] is None else str(result["next_offset"])})
+
+    class MCPGateway:
+        async def __call__(self, scope, receive, send):
+            # Reject browser origins: this endpoint is for bearer-authenticated AI clients.
+            headers=dict(scope.get("headers",[]))
+            token=app.state.store.settings.mcp_token
+            auth=headers.get(b"authorization",b"")
+            if not token or len(token)<32:
+                response=JSONResponse({"detail":"MCP disabled"},status_code=503)
+            elif headers.get(b"origin"):
+                response=JSONResponse({"detail":"Browser origin denied"},status_code=403)
+            elif not compare_digest(auth,("Bearer "+token).encode()):
+                response=JSONResponse({"detail":"Invalid MCP credentials"},status_code=401,
+                                      headers={"WWW-Authenticate":"Bearer"})
+            else:
+                # Mounted app routes at "/" regardless of external prefix.
+                inner={**scope,"path":"/","raw_path":b"/","root_path":""}
+                return await app.state.mcp_app(inner,receive,send)
+            await response(scope,receive,send)
+
+    app.mount("/mcp", MCPGateway())
     app.include_router(auth_router)
     app.include_router(dashboard_router)
     app.include_router(worker_router)

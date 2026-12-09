@@ -84,6 +84,11 @@ def refresh(request: Request, scope: Scope,
             raise HTTPException(503, "Configure authentication on the server first")
         if not token or not compare_digest(token.encode(), secret.encode()):
             raise HTTPException(401, "Invalid refresh token")
+    return live_collect(store, scope)
+
+
+def live_collect(store, scope):
+    settings = store.settings
     if scope.region not in available_regions(store,scope.source):
         raise HTTPException(422, "Live refresh is limited to configured COUNTRIES")
     if scope.source == "youtube" and not settings.api_key:

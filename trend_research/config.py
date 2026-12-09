@@ -45,6 +45,8 @@ class Settings:
     cookie_secure: bool = False
     session_hours: int = 24
     country_presets: bool = False
+    mcp_token: str = ""
+    mcp_live_enabled: bool = False
 
 
 def load_settings():
@@ -77,4 +79,6 @@ def load_settings():
         cookie_secure=flag("SESSION_COOKIE_SECURE", False),
         session_hours=integer("SESSION_HOURS", 24, 1, 168),
         country_presets=flag("COUNTRY_PRESETS_ENABLED", True),
+        mcp_token=os.getenv("MCP_API_TOKEN", "").strip(),
+        mcp_live_enabled=flag("MCP_LIVE_ENABLED", False),
     )
