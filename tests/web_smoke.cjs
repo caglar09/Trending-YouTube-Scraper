@@ -21,6 +21,17 @@ const { chromium } = require("playwright");
     await page.getByText('Latest fixture',{exact:true}).waitFor();
     assert.equal(await page.locator('#region').inputValue(),'TR');
     await page.screenshot({path:'test-screenshots/overview.png',fullPage:true});
+    await page.getByRole('button',{name:'MCP Integration',exact:true}).click();
+    await page.getByRole('heading',{name:'Connection details'}).waitFor();
+    await page.getByText('http://127.0.0.1:8080/mcp',{exact:true}).waitFor();
+    for(const client of ['Codex','Claude Code','Antigravity','OpenCode']){
+      await page.getByRole('tab',{name:client,exact:true}).click();
+      await page.getByRole('tabpanel').waitFor();
+    }
+    await page.getByText(/"type": "remote"/).waitFor();
+    await page.screenshot({path:'test-screenshots/mcp-integration.png',fullPage:true});
+    await page.getByRole('button',{name:'Overview',exact:true}).click();
+    await page.getByText('Latest fixture',{exact:true}).waitFor();
     await page.getByRole('button',{name:'Export CSV',exact:true}).click();
     const downloadPromise=page.waitForEvent('download');
     await page.getByRole('button',{name:'Download CSV',exact:true}).click();

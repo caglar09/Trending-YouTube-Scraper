@@ -87,3 +87,13 @@ def test_unicode_text_search_existing_rows_and_pagination(tmp_path):
         assert len(list(csv.DictReader(io.StringIO(csv_data(store,filters)["csv"]))))==2
     finally:
         store.close()
+
+
+def test_mcp_dashboard_config_never_discloses_secret(tmp_path):
+    with TestClient(create_app(settings(tmp_path,mcp_live_enabled=True))) as c:
+        assert c.get("/v1/dashboard/config").status_code==401
+        assert c.post("/v1/auth/login",headers={"X-Requested-With":"TrendObservatory"},json={"username":"admin","password":"integration-password"}).status_code==200
+        result=c.get("/v1/dashboard/config")
+        assert result.status_code==200
+        assert TOKEN not in result.text
+        assert result.json()["mcp"]=={"enabled":True,"live_enabled":True,"endpoint_path":"/mcp","transport":"Streamable HTTP","auth":"Bearer"}
