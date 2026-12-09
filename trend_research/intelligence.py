@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select, func, delete, insert
 from sqlalchemy.exc import IntegrityError
 from fastapi import HTTPException
-from .storage import batches, observations, quota, watchlist, runs
+from .storage import batches, observations, quota, watchlist, runs, provider_cooldown, google_minute_budget
 from .presets import available_regions
 from .export import Filters, query_records, search_key
 
@@ -89,16 +89,22 @@ def channel_history(store, region, channel_id, limit=50, offset=0):
 
 def api_usage(store):
     day=datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
+    now=int(time.time())
+    limits=store.quota_limits()
     with store.engine.connect() as c:
         used={x["group"]:x["used"] for x in c.execute(select(quota).where(quota.c.day==day)).mappings()}
+        cooldowns={x["provider"]:x["until"] for x in c.execute(select(provider_cooldown).where(provider_cooldown.c.until>now)).mappings()}
+        minute_used=c.execute(select(google_minute_budget.c.used).where(google_minute_budget.c.minute==now//60)).scalar() or 0
         recent=[dict(x) for x in c.execute(select(runs).where(runs.c.started_at>store.cutoff())
             .order_by(runs.c.started_at.desc()).limit(10)).mappings()]
     return {"day":day,"timezone":"America/Los_Angeles",
-        "buckets":[{"name":"search","used":used.get("search",0),"limit":100},
-                   {"name":"list","used":used.get("list",0),"limit":10000}],
+        "buckets":[{"name":group,"used":used.get(group,0),"limit":cap,
+                    "blocked_until":max(cooldowns.get(group,0),cooldowns.get("youtube" if group!="google" else "google",0)) or None}
+                   for group,cap in limits.items()],
+        "google_minute":{"used":minute_used,"limit":max(1,min(60,store.settings.google_minute_requests))},
         "per_collection":{"search":store.settings.max_search_requests,"list":store.settings.max_list_requests,"pages":store.settings.max_pages},
         "recent_runs":recent,
-        "note":"Local request reservation counters include retries; not Google Cloud project-wide quota. Provider limits may differ."}
+        "note":"Local reservations include retries; not Google Cloud project-wide quota. Google RSS limits are protective local ceilings, not official provider quotas."}
 
 class WatchSpec(BaseModel):
     source: Source

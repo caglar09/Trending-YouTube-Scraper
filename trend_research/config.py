@@ -47,6 +47,10 @@ class Settings:
     country_presets: bool = False
     mcp_token: str = ""
     mcp_live_enabled: bool = False
+    youtube_daily_search: int = 100
+    youtube_daily_list: int = 10000
+    google_daily_requests: int = 500
+    google_minute_requests: int = 30
 
 
 def load_settings():
@@ -81,4 +85,8 @@ def load_settings():
         country_presets=flag("COUNTRY_PRESETS_ENABLED", True),
         mcp_token=os.getenv("MCP_API_TOKEN", "").strip(),
         mcp_live_enabled=flag("MCP_LIVE_ENABLED", False),
+        youtube_daily_search=integer("YOUTUBE_DAILY_SEARCH_LIMIT",100,0,100),
+        youtube_daily_list=integer("YOUTUBE_DAILY_LIST_LIMIT",10000,0,10000),
+        google_daily_requests=integer("GOOGLE_TRENDS_DAILY_LIMIT",500,0,5000),
+        google_minute_requests=integer("GOOGLE_TRENDS_MINUTE_LIMIT",30,1,60),
     )
