@@ -9,6 +9,7 @@ from .config import load_settings
 from .storage import Store
 from .dashboard import router as dashboard_router
 from .worker_api import router as worker_router
+from .intelligence_api import router as intelligence_router
 from .auth import router as auth_router, authenticated, COOKIE, CSRF_HEADER, CSRF_VALUE, LoginLimiter
 from .presets import seed
 from starlette.concurrency import run_in_threadpool
@@ -130,6 +131,7 @@ def create_app(settings=None):
     app.include_router(auth_router)
     app.include_router(dashboard_router)
     app.include_router(worker_router)
+    app.include_router(intelligence_router)
     return app
 
 

@@ -9,6 +9,7 @@ from .dashboard import Scope, live_collect
 from .export import Filters, query_records, csv_data
 from .global_jobs import get_groups
 from .managed_worker import JobStore
+from .intelligence import overview, country_detail, google_topics, channel_history, api_usage, list_watchlist
 from typing import Literal
 from fastapi import HTTPException
 from mcp.server.transport_security import TransportSecuritySettings
@@ -106,6 +107,39 @@ def build_server(store, remote=False):
         """Return CSV text from retained observations, with formula escaping and next_offset for pagination. Maximum 500 rows per MCP call."""
         if not 1<=limit<=500: raise ValueError("limit must be 1–500")
         return csv_data(store,filters,limit,offset)
+
+    @mcp.tool()
+    def global_overview(region: str="TR") -> dict:
+        """Recent country coverage, Google topic overlap, and original provider results for a selected country."""
+        return overview(store,region.upper())
+
+    @mcp.tool()
+    def explore_country(region: str="TR",limit: int=30,category: str="0") -> dict:
+        """Latest Google Trending Now and YouTube chart snapshots, separate sources."""
+        if not 1<=limit<=100: raise ValueError("limit must be 1–100")
+        return country_detail(store,region,limit,category)
+
+    @mcp.tool()
+    def rising_google_topics(region: str|None=None,limit: int=30,max_age_hours: int=48,new_only: bool=False) -> dict:
+        """Google RSS keyword overlap and new appearances vs prior snapshots, not measured growth."""
+        if not 1<=limit<=200 or not 1<=max_age_hours<=168: raise ValueError("Invalid bounds")
+        return google_topics(store,region,limit,max_age_hours,new_only)
+
+    @mcp.tool()
+    def youtube_channel_history(region: str,channel_id: str,limit: int=50,offset: int=0) -> dict:
+        """Original video/channel observations for an exact channel and country scope, no derived scores."""
+        if not 1<=limit<=100: raise ValueError("limit must be 1–100")
+        return channel_history(store,region,channel_id,limit,offset)
+
+    @mcp.tool()
+    def api_quota_usage() -> dict:
+        """Local YouTube request reservations and configured per-collection limits."""
+        return api_usage(store)
+
+    @mcp.tool()
+    def get_watchlist() -> list[dict]:
+        """Read saved research targets. Does not trigger collection."""
+        return list_watchlist(store)
 
     return mcp
 

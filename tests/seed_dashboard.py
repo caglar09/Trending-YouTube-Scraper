@@ -9,7 +9,7 @@ try:
     for age, title in [(3600, "Older fixture"), (0, "Latest fixture")]:
         run = store.start()
         store.save(run, "youtube", "TR", "chart", "0", "", [
-            {"video_id": "abcdefghijk", "title": title, "channel_title": "Fixture channel",
+            {"video_id": "abcdefghijk", "title": title, "channel_title": "Fixture channel", "channel_id":"UCabcdefghijklmnopqrstuv", "channel":{"subscriber_count":123,"view_count":4567},
              "view_count": 1234, "like_count": None, "comment_count": 7, "category_id": "20"}
         ])
         store.finish(run, "success", [], {"list": 2, "search": 0})

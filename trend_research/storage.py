@@ -90,6 +90,15 @@ global_worker = Table("global_worker", metadata,
     Column("enabled", Boolean, nullable=False),
     Column("version", Integer, nullable=False))
 
+watchlist = Table("watchlist", metadata,
+    Column("id", String(36), primary_key=True),
+    Column("source", String(20), nullable=False),
+    Column("region", String(2), nullable=False),
+    Column("target", String(500), nullable=False),
+    Column("label", String(150), nullable=False),
+    Column("created_at", Integer, nullable=False),
+    UniqueConstraint("source","region","target"))
+
 
 class Store:
     def __init__(self, settings):
