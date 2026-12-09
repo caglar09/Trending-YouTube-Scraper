@@ -67,3 +67,23 @@ def test_remote_mcp_protocol_and_live_opt_in(tmp_path,monkeypatch):
         result=call(c,"tools/call",{"name":"fetch_live_trends","arguments":{"scope":{"source":"google_trends","region":"TR","kind":"trending"}}})
         assert not result.get("isError",False),result
         assert query_records(c.app.state.store,Filters(text="Live fixture"))["items"]
+
+
+def test_unicode_text_search_existing_rows_and_pagination(tmp_path):
+    store=Store(settings(tmp_path))
+    try:
+        for keyword in ("TÜRKİYE %_","Tu\u0308rkiye %_","東京","Türkiye other"):
+            run=store.start()
+            store.save(run,"google_trends","TR","trending","0","",[{"keyword":keyword}])
+            store.finish(run,"success",[],{})
+        filters=Filters(source="google_trends",text="türkiye %_")
+        first=query_records(store,filters,1)
+        assert len(first["items"])==1 and first["next_offset"]==1
+        second=query_records(store,filters,1,first["next_offset"])
+        assert len(second["items"])==1 and second["next_offset"] is None
+        assert first["items"][0]["snapshot_id"]!=second["items"][0]["snapshot_id"]
+        assert len(query_records(store,Filters(text="東京"))["items"])==1
+        assert query_records(store,Filters(source="youtube",text="Türkiye"))["items"]==[]
+        assert len(list(csv.DictReader(io.StringIO(csv_data(store,filters)["csv"]))))==2
+    finally:
+        store.close()

@@ -5,7 +5,8 @@ import json
 from datetime import datetime, timezone
 from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import select, func, String, cast
+from sqlalchemy import select
+import unicodedata
 from .storage import batches, observations
 
 class Filters(BaseModel):
@@ -43,11 +44,36 @@ def query_records(store, filters, limit=100, offset=0):
     if filters.snapshot_id: stmt=stmt.where(batches.c.id==filters.snapshot_id)
     if filters.from_ts is not None: stmt=stmt.where(batches.c.collected_at>=filters.from_ts)
     if filters.to_ts is not None: stmt=stmt.where(batches.c.collected_at<=filters.to_ts)
-    if filters.text: stmt=stmt.where(func.lower(cast(observations.c.payload,String)).contains(filters.text.lower(),autoescape=True))
-    stmt=stmt.order_by(batches.c.collected_at.desc(),batches.c.id.desc(),observations.c.position).offset(offset).limit(limit+1)
+    stmt=stmt.order_by(batches.c.collected_at.desc(),batches.c.id.desc(),observations.c.position)
     with store.engine.connect() as c:
-        rows=[dict(row) for row in c.execute(stmt).mappings()]
+        if filters.text:
+            # Decode JSON before searching: SQLite may store legacy non-ASCII
+            # values as \\uXXXX. SQL LOWER also varies across databases/locales.
+            # Stream only the SQL-filtered candidates; paginate actual matches.
+            needle=search_key(filters.text)
+            rows=[]
+            skipped=0
+            result=c.execution_options(yield_per=256).execute(stmt).mappings()
+            try:
+                for row in result:
+                    if needle not in search_key(json.dumps(row["payload"],ensure_ascii=False)):
+                        continue
+                    if skipped<offset:
+                        skipped+=1
+                        continue
+                    rows.append(dict(row))
+                    if len(rows)>limit:
+                        break
+            finally:
+                result.close()
+        else:
+            rows=[dict(row) for row in c.execute(stmt.offset(offset).limit(limit+1)).mappings()]
     return {"items":rows[:limit],"next_offset":offset+limit if len(rows)>limit else None}
+
+
+def search_key(value):
+    # Canonically equivalent Unicode forms, including dotted Turkish I.
+    return unicodedata.normalize("NFC",value).casefold().replace("i\\u0307","i")
 
 COLUMNS=("snapshot_id","source","region","kind","category","query","collected_at_utc","provider_position",
          "video_id","title","keyword","url","channel_id","channel_title","category_id","published_at",
