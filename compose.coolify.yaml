@@ -26,6 +26,8 @@ services:
       WEB_AUTH_PASSWORD: ${WEB_AUTH_PASSWORD:?Set a strong web password}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
       SESSION_HOURS: ${SESSION_HOURS:-24}
+      MCP_API_TOKEN: ${MCP_API_TOKEN:-}
+      MCP_LIVE_ENABLED: ${MCP_LIVE_ENABLED:-false}
     volumes:
       - research-data:/app/data
     restart: unless-stopped
