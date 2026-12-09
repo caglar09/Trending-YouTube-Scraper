@@ -94,9 +94,14 @@ def create_app(settings=None):
         except ApprovalRequired as exc:
             raise HTTPException(403, str(exc)) from None
 
+    from pydantic import Field
+    class ExportQuery(Filters):
+        limit: int = Field(10000,ge=1,le=10000)
+        offset: int = Field(0,ge=0,le=1000000)
+
     @app.get("/v1/export/csv")
-    def export_csv(request: Request, filters: Filters = Query(), limit: int = Query(10000,ge=1,le=10000), offset: int = Query(0,ge=0,le=1000000)):
-        result=csv_data(request.app.state.store,filters,limit,offset)
+    def export_csv(request: Request, filters: ExportQuery = Query()):
+        result=csv_data(request.app.state.store,filters,filters.limit,filters.offset)
         return Response("\ufeff"+result["csv"],media_type="text/csv",
             headers={"Content-Disposition":'attachment; filename="trends.csv"',
                      "X-Row-Count":str(result["row_count"]),
