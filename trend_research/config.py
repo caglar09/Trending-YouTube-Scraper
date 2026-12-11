@@ -51,6 +51,12 @@ class Settings:
     youtube_daily_list: int = 10000
     google_daily_requests: int = 500
     google_minute_requests: int = 30
+    bigquery_project: str = ''
+    bigquery_max_bytes: int = 1073741824
+    bigquery_monthly_bytes: int = 107374182400
+    channel_tracking_enabled: bool = False
+    channel_tracking_limit: int = 500
+    channel_tracking_hours: int = 6
 
 
 def load_settings():
@@ -89,4 +95,10 @@ def load_settings():
         youtube_daily_list=integer("YOUTUBE_DAILY_LIST_LIMIT",10000,0,10000),
         google_daily_requests=integer("GOOGLE_TRENDS_DAILY_LIMIT",500,0,5000),
         google_minute_requests=integer("GOOGLE_TRENDS_MINUTE_LIMIT",30,1,60),
+        bigquery_project=os.getenv("BIGQUERY_PROJECT","").strip(),
+        bigquery_max_bytes=integer("BIGQUERY_MAX_BYTES",1073741824,10485760,10737418240),
+        bigquery_monthly_bytes=integer("BIGQUERY_MONTHLY_BYTES",107374182400,0,1099511627776),
+        channel_tracking_enabled=flag("CHANNEL_TRACKING_ENABLED"),
+        channel_tracking_limit=integer("CHANNEL_TRACKING_LIMIT",500,1,5000),
+        channel_tracking_hours=integer("CHANNEL_TRACKING_HOURS",6,1,24),
     )

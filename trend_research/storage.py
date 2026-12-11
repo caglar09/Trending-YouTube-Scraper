@@ -5,7 +5,7 @@ import time
 import uuid
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import (Boolean, Column, ForeignKey, Index, Integer, JSON, MetaData, String, Table,
+from sqlalchemy import (BigInteger, Boolean, Column, ForeignKey, Index, Integer, JSON, MetaData, String, Table,
                         UniqueConstraint, create_engine, delete, event, func, insert, select, update)
 from sqlalchemy.engine import make_url
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -121,6 +121,19 @@ Index("ix_research_queue",research_jobs.c.status,research_jobs.c.created_at)
 Index("ix_research_cache",research_jobs.c.fingerprint,research_jobs.c.finished_at)
 
 
+research_notes = Table("research_notes",metadata,
+    Column("id",String(36),primary_key=True),Column("title",String(200),nullable=False),
+    Column("hypothesis",String(2000),nullable=False),Column("evidence",JSON,nullable=False),
+    Column("created_at",Integer,nullable=False))
+external_evidence = Table("external_evidence",metadata,
+    Column("id",String(36),primary_key=True),Column("source",String(30),nullable=False),
+    Column("scope",String(200),nullable=False),Column("collected_at",Integer,nullable=False),
+    Column("items",JSON,nullable=False))
+Index("ix_external_scope",external_evidence.c.source,external_evidence.c.scope,external_evidence.c.collected_at)
+bq_budget = Table("bigquery_budget",metadata,Column("month",String(7),primary_key=True),
+    Column("reserved_bytes",BigInteger,nullable=False))
+
+
 class Store:
     def __init__(self, settings):
         self.settings = settings
@@ -233,6 +246,8 @@ class Store:
             c.execute(delete(worker_executions).where(
                 worker_executions.c.started_at <= cutoff, worker_executions.c.status != "running"))
             c.execute(delete(research_jobs).where(research_jobs.c.created_at<=cutoff,research_jobs.c.status!="running"))
+            c.execute(delete(external_evidence).where(external_evidence.c.collected_at<=cutoff))
+            c.execute(delete(research_notes).where(research_notes.c.created_at<=cutoff))
             expired = select(batches.c.id).where(batches.c.collected_at <= cutoff)
             c.execute(delete(observations).where(observations.c.batch_id.in_(expired)))
             result = c.execute(delete(batches).where(batches.c.collected_at <= cutoff))
