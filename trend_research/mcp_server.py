@@ -11,6 +11,11 @@ from .global_jobs import get_groups
 from .managed_worker import JobStore
 from .intelligence import overview, country_detail, google_topics, channel_history, api_usage, list_watchlist
 from typing import Literal
+from datetime import date
+from .research import ResearchSpec,enqueue,get_job,list_jobs
+from .research_evidence import discovery,channel_catalog,channel_samples,fetch_youtube_evidence,NoteSpec,save_note,notes
+from .research_api import validate_target,BigQueryRequest
+from .bigquery_trends import bigquery_topics
 from fastapi import HTTPException
 from mcp.server.transport_security import TransportSecuritySettings
 
@@ -140,6 +145,74 @@ def build_server(store, remote=False):
     def get_watchlist() -> list[dict]:
         """Read saved research targets. Does not trigger collection."""
         return list_watchlist(store)
+
+    def allow_live():
+        if remote and not store.settings.mcp_live_enabled:
+            raise ValueError("Remote live collection disabled; set MCP_LIVE_ENABLED=true")
+
+    @mcp.tool()
+    def get_daily_intelligence(region:str="TR")->dict:
+        """Read saved Google RSS topics and YouTube charts separately; seed ideas are not demand measurements."""
+        return discovery(store,region.upper())
+
+    @mcp.tool()
+    def research_keyword(spec:ResearchSpec,cache_minutes:int=60)->dict:
+        """Queue advanced search, coalesce active duplicates and reuse exact fresh cache. Poll get_research_job. Results saved with all filter parameters."""
+        allow_live()
+        if not 0<=cache_minutes<=1440:raise ValueError("cache_minutes must be 0–1440")
+        return enqueue(store,spec,cache_minutes)
+
+    @mcp.tool()
+    def get_research_job(job_id:str)->dict:
+        """Read queued/running/completed research and its retained original snapshot."""
+        return get_job(store,job_id)
+
+    @mcp.tool()
+    def list_research_jobs()->list[dict]:
+        """List recent advanced research jobs."""
+        return list_jobs(store)
+
+    @mcp.tool()
+    def discover_channels(region:str|None=None,limit:int=100)->list[dict]:
+        """Original observed channel records, not a competitive ranking."""
+        if not 1<=limit<=500:raise ValueError("limit must be 1–500")
+        return channel_catalog(store,region.upper() if region else None,limit)
+
+    @mcp.tool()
+    def get_channel_samples(channel_id:str)->list[dict]:
+        """Read original independent channel observations when tracking is enabled."""
+        validate_target("uploads",channel_id)
+        return channel_samples(store,channel_id)
+
+    @mcp.tool()
+    def get_video_comments(video_id:str,live:bool=False)->dict|None:
+        """Read retained top-level public comments; explicit live opt-in consumes shared quota. Do not infer population demand."""
+        validate_target("comments",video_id)
+        if live:allow_live()
+        return fetch_youtube_evidence(store,"comments",video_id,live)
+
+    @mcp.tool()
+    def explore_channel_uploads(channel_id:str,live:bool=False)->dict|None:
+        """Read first page of channel uploads. Explicit live opt-in consumes shared quota."""
+        validate_target("uploads",channel_id)
+        if live:allow_live()
+        return fetch_youtube_evidence(store,"uploads",channel_id,live)
+
+    @mcp.tool()
+    def get_bigquery_trends(spec:BigQueryRequest,live:bool=False)->dict|None:
+        """Read saved public Google Trends dataset or explicitly run capped optional BigQuery query."""
+        if live:allow_live()
+        return bigquery_topics(store,spec.region.upper(),spec.kind,spec.refresh_date,live)
+
+    @mcp.tool()
+    def save_research_report(spec:NoteSpec)->dict:
+        """Save a human-authored research hypothesis with existing evidence IDs, not a validated demand or ranking score."""
+        return save_note(store,spec)
+
+    @mcp.tool()
+    def list_research_reports()->list[dict]:
+        """Read retained research hypotheses and evidence references."""
+        return notes(store)
 
     return mcp
 

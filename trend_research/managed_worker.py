@@ -315,10 +315,13 @@ def serve(store):
     thread.start()
     try:
         manager.recover(owner)
+        from .research import recover_research,run_next
+        recover_research(store)
         log.info("Managed worker online")
         seed(store)
         last_prune = 0
         last_region_sync = 0
+        last_channel_tracking = 0
         while not stop.is_set() and not lost.is_set():
             if manager.now() - last_prune >= 900:
                 store.prune()
@@ -332,8 +335,16 @@ def serve(store):
             job = manager.claim(owner)
             if job:
                 execute_job(manager, owner, job)
-            else:
-                stop.wait(POLL_SECONDS)
+            elif not run_next(store):
+                if store.settings.channel_tracking_enabled and manager.now()-last_channel_tracking>=store.settings.channel_tracking_hours*3600:
+                    last_channel_tracking=manager.now()
+                    try:
+                        from .research_evidence import track_channels
+                        track_channels(store)
+                    except Exception as exc:
+                        log.warning("Channel tracking failed: %s",type(exc).__name__)
+                else:
+                    stop.wait(POLL_SECONDS)
         if lost.is_set():
             raise RuntimeError("Runner lost database lease; restarting is required")
     finally:
