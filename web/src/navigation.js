@@ -3,7 +3,7 @@ import {defaultScope,normalizeScope} from './api.js';
 
 export const routePaths=Object.freeze({
  global:'/',country:'/country',topics:'/topics',videos:'/videos',channels:'/channels',
- research:'/research',watchlist:'/watchlist',usage:'/usage',latest:'/overview',
+ research:'/research',niche:'/niche-research',watchlist:'/watchlist',usage:'/usage',latest:'/overview',
  live:'/live',history:'/history',workers:'/workers',runs:'/runs',mcp:'/mcp-integration'
 });
 const byPath=new Map(Object.entries(routePaths).map(([id,path])=>[path,id]));

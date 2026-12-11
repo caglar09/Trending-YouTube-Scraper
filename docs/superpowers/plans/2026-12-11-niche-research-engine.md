@@ -19,3 +19,9 @@ No new paid service by default. Reuse quota guard, no bypass. Keep 29-day maximu
 - [ ] 6. Idea laboratory: evidence-linked hypotheses, saved reports and MCP workflows; no embedded LLM without configured approved provider; templates plus external MCP client.
 - [ ] 7. Web UI and MCP integration: route /niche-research, research form, queue state, evidence, source links, budget status. Existing browser history and MCP endpoint unchanged. Add tests.
 - [ ] 8. Verify and review: pytest, web build, browser CI, inspect diff, publish PR. Alpha access and derived analytics remain gated until actual approval.
+
+## Execution ledger
+- Tasks 1–3: advanced search, persistent queue, cache, daily discovery and seed templates implemented; verification pending CI.
+- Tasks 4–5: optional BigQuery, retained comments/uploads, channel catalog and opt-in polling implemented; actual cloud credentials unavailable; no external provider calls made.
+- Tasks 6–7: user-authored hypotheses, web workspace and MCP tools implemented. Ruling: no automatic LLM synthesis or arbitrary Google keyword requests without approved provider configuration; evidence is original data and hypotheses are explicit. Independent tracking is bounded to recently observed channels, not indefinite registry; retention applies.
+- Task 8: CI and review pending; no live production changes. Direct GitHub branch editing used because local repo execution and independent reviewer are unavailable; red-green sequence not witnessed locally.
