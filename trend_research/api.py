@@ -1,5 +1,4 @@
 from contextlib import asynccontextmanager
-from secrets import compare_digest
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -11,6 +10,7 @@ from .dashboard import router as dashboard_router
 from .worker_api import router as worker_router
 from .intelligence_api import router as intelligence_router
 from .research_api import router as research_router
+from .mcp_tokens import router as mcp_tokens_router, mcp_enabled, valid_bearer
 from .auth import router as auth_router, authenticated, COOKIE, CSRF_HEADER, CSRF_VALUE, LoginLimiter
 from .presets import seed
 from starlette.concurrency import run_in_threadpool
@@ -113,13 +113,13 @@ def create_app(settings=None):
         async def __call__(self, scope, receive, send):
             # Reject browser origins: this endpoint is for bearer-authenticated AI clients.
             headers=dict(scope.get("headers",[]))
-            token=app.state.store.settings.mcp_token
+            store=app.state.store
             auth=headers.get(b"authorization",b"")
-            if not token or len(token)<32:
-                response=JSONResponse({"detail":"MCP disabled"},status_code=503)
-            elif headers.get(b"origin"):
+            if headers.get(b"origin"):
                 response=JSONResponse({"detail":"Browser origin denied"},status_code=403)
-            elif not compare_digest(auth,("Bearer "+token).encode()):
+            elif not auth and not await run_in_threadpool(mcp_enabled,store):
+                response=JSONResponse({"detail":"MCP disabled"},status_code=503)
+            elif not await run_in_threadpool(valid_bearer,store,auth):
                 response=JSONResponse({"detail":"Invalid MCP credentials"},status_code=401,
                                       headers={"WWW-Authenticate":"Bearer"})
             else:
@@ -134,6 +134,7 @@ def create_app(settings=None):
     app.include_router(worker_router)
     app.include_router(intelligence_router)
     app.include_router(research_router)
+    app.include_router(mcp_tokens_router)
     return app
 
 

@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .providers import BudgetExhausted, GoogleTrends, ProviderError, YouTube
 from .presets import available_regions
+from .mcp_tokens import mcp_enabled
 
 router = APIRouter(prefix="/v1/dashboard", tags=["dashboard"])
 # Single-process local API only. Persistent provider budget is shared with scheduler.
@@ -51,12 +52,13 @@ class HistoryQuery(Scope):
 @router.get("/config")
 def config(request: Request):
     settings = request.app.state.store.settings
+    enabled = mcp_enabled(request.app.state.store)
     return {"countries": available_regions(request.app.state.store), "countries_by_source": {source:available_regions(request.app.state.store,source) for source in ("youtube","google_trends")}, "categories": settings.categories,
             "keywords": settings.keywords, "search_category": settings.search_category,
             "search_days": settings.search_days, "google_enabled": settings.google_enabled,
             "youtube_enabled": bool(settings.api_key),
             "refresh_enabled": bool(settings.auth_password or settings.dashboard_refresh_token),
-            "mcp": {"enabled":len(settings.mcp_token)>=32,"live_enabled":len(settings.mcp_token)>=32 and settings.mcp_live_enabled,"endpoint_path":"/mcp","transport":"Streamable HTTP","auth":"Bearer"},
+            "mcp": {"enabled":enabled,"live_enabled":enabled and settings.mcp_live_enabled,"endpoint_path":"/mcp","transport":"Streamable HTTP","auth":"Bearer"},
             "retention_days": settings.retention_days,
             "interval_minutes": settings.interval_minutes}
 
