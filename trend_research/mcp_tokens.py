@@ -7,11 +7,12 @@ import time
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Request
+from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, insert, select
 
 from .auth import COOKIE, authenticated, csrf
-from .storage import mcp_tokens
+from .storage import mcp_tokens, revoked_mcp_tokens
 
 router = APIRouter(prefix="/v1/mcp/tokens", tags=["MCP tokens"])
 PUBLIC_FIELDS = (mcp_tokens.c.id, mcp_tokens.c.name, mcp_tokens.c.prefix, mcp_tokens.c.created_at)
@@ -73,14 +74,27 @@ def require_admin(request, *, write=False):
 
 
 @router.get("")
-def list_tokens(request: Request):
+def list_tokens(request: Request, status: Literal["all", "active", "revoked"] = "all"):
     store = require_admin(request)
+    # One statement gives a consistent view while another admin revokes a token.
+    from sqlalchemy import literal, null, union_all
+    records = union_all(
+        select(*PUBLIC_FIELDS, null().label("revoked_at"), literal("active").label("status"), literal(0).label("sort_group")),
+        select(revoked_mcp_tokens.c.id, revoked_mcp_tokens.c.name, revoked_mcp_tokens.c.prefix,
+               revoked_mcp_tokens.c.created_at, revoked_mcp_tokens.c.revoked_at,
+               literal("revoked").label("status"), literal(1).label("sort_group"))
+    ).subquery()
     with store.engine.connect() as c:
-        rows = [dict(x) for x in c.execute(select(*PUBLIC_FIELDS).order_by(
-            mcp_tokens.c.created_at.desc(), mcp_tokens.c.id)).mappings()]
-    return {"tokens": rows, "legacy_configured": legacy_configured(store),
-            "enabled": bool(rows) or legacy_configured(store),
-            "live_enabled": (bool(rows) or legacy_configured(store)) and store.settings.mcp_live_enabled}
+        rows = [{k: v for k, v in dict(x).items() if k != "sort_group"} for x in
+                c.execute(select(records).order_by(records.c.sort_group, records.c.created_at.desc(),
+                                                   records.c.id)).mappings()]
+    active_count = sum(row["status"] == "active" for row in rows)
+    legacy = legacy_configured(store)
+    enabled = active_count > 0 or legacy
+    return {"tokens": [row for row in rows if status == "all" or row["status"] == status],
+            "active_count": active_count, "revoked_count": len(rows) - active_count,
+            "legacy_configured": legacy, "enabled": enabled,
+            "live_enabled": enabled and store.settings.mcp_live_enabled}
 
 
 @router.post("", status_code=201)
@@ -91,14 +105,34 @@ def create_token(request: Request, spec: TokenSpec):
            "created_at": int(time.time())}
     with store.engine.begin() as c:
         c.execute(insert(mcp_tokens).values(**row, digest=token_digest(secret)))
-    return {**row, "token": secret}
+    return {**row, "status": "active", "revoked_at": None, "token": secret}
 
 
-@router.delete("/{token_id}")
+@router.post("/{token_id}/revoke")
 def revoke_token(request: Request, token_id: UUID):
     store = require_admin(request, write=True)
     with store.engine.begin() as c:
-        result = c.execute(delete(mcp_tokens).where(mcp_tokens.c.id == str(token_id)))
-        if result.rowcount != 1:
+        # The credential removal and metadata archive are a single transaction.
+        # RETURNING avoids races with concurrent revocations.
+        row = c.execute(delete(mcp_tokens).where(mcp_tokens.c.id == str(token_id))
+                        .returning(*PUBLIC_FIELDS)).mappings().one_or_none()
+        if row is None:
+            if c.execute(select(revoked_mcp_tokens.c.id).where(
+                    revoked_mcp_tokens.c.id == str(token_id))).scalar() is not None:
+                return {"revoked": True}
             raise HTTPException(404, "Token not found")
+        c.execute(insert(revoked_mcp_tokens).values(**dict(row), revoked_at=int(time.time())))
     return {"revoked": True}
+
+
+@router.delete("/{token_id}")
+def delete_token(request: Request, token_id: UUID):
+    store = require_admin(request, write=True)
+    with store.engine.begin() as c:
+        result = c.execute(delete(revoked_mcp_tokens).where(revoked_mcp_tokens.c.id == str(token_id)))
+        if result.rowcount != 1:
+            if c.execute(select(mcp_tokens.c.id).where(
+                    mcp_tokens.c.id == str(token_id))).scalar() is not None:
+                raise HTTPException(409, "Revoke the active token before deleting it")
+            raise HTTPException(404, "Token not found")
+    return {"deleted": True}

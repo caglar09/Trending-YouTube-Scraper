@@ -142,6 +142,16 @@ mcp_tokens = Table("mcp_tokens", metadata,
     Column("created_at", Integer, nullable=False))
 
 
+# Revocation archives metadata only; no revoked credential digest is retained.
+# A separate table is additive for existing SQLite/PostgreSQL deployments.
+revoked_mcp_tokens = Table("revoked_mcp_tokens", metadata,
+    Column("id", String(36), primary_key=True),
+    Column("name", String(100), nullable=False),
+    Column("prefix", String(16), nullable=False),
+    Column("created_at", Integer, nullable=False),
+    Column("revoked_at", Integer, nullable=False))
+
+
 class Store:
     def __init__(self, settings):
         self.settings = settings
