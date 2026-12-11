@@ -315,6 +315,8 @@ def serve(store):
     thread.start()
     try:
         manager.recover(owner)
+        from .research import recover_research,run_next
+        recover_research(store)
         log.info("Managed worker online")
         seed(store)
         last_prune = 0
@@ -332,7 +334,7 @@ def serve(store):
             job = manager.claim(owner)
             if job:
                 execute_job(manager, owner, job)
-            else:
+            elif not run_next(store):
                 stop.wait(POLL_SECONDS)
         if lost.is_set():
             raise RuntimeError("Runner lost database lease; restarting is required")

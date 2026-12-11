@@ -107,6 +107,20 @@ watchlist = Table("watchlist", metadata,
     UniqueConstraint("source","region","target"))
 
 
+research_jobs = Table("research_jobs", metadata,
+    Column("id", String(36), primary_key=True),
+    Column("fingerprint", String(64), nullable=False),
+    Column("active_key", String(64), unique=True),
+    Column("spec", JSON, nullable=False),
+    Column("status", String(20), nullable=False),
+    Column("created_at", Integer, nullable=False),
+    Column("finished_at", Integer),
+    Column("snapshot_id", String(36)),
+    Column("error", String(500)))
+Index("ix_research_queue",research_jobs.c.status,research_jobs.c.created_at)
+Index("ix_research_cache",research_jobs.c.fingerprint,research_jobs.c.finished_at)
+
+
 class Store:
     def __init__(self, settings):
         self.settings = settings
@@ -218,6 +232,7 @@ class Store:
             c.execute(delete(auth_sessions).where(auth_sessions.c.expires_at <= int(time.time())))
             c.execute(delete(worker_executions).where(
                 worker_executions.c.started_at <= cutoff, worker_executions.c.status != "running"))
+            c.execute(delete(research_jobs).where(research_jobs.c.created_at<=cutoff,research_jobs.c.status!="running"))
             expired = select(batches.c.id).where(batches.c.collected_at <= cutoff)
             c.execute(delete(observations).where(observations.c.batch_id.in_(expired)))
             result = c.execute(delete(batches).where(batches.c.collected_at <= cutoff))
@@ -230,7 +245,7 @@ class Store:
         fields = [batches.c.source, batches.c.region, batches.c.kind, batches.c.category, batches.c.query]
         with self.engine.connect() as c:
             return [dict(row) for row in c.execute(select(*fields).distinct().where(
-                batches.c.collected_at > self.cutoff()).order_by(*fields)).mappings()]
+                batches.c.collected_at > self.cutoff(),batches.c.kind!='research').order_by(*fields)).mappings()]
 
     def snapshots(self, source, region, kind, category="0", query="", number=1):
         with self.engine.connect() as c:

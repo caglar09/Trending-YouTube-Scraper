@@ -176,13 +176,15 @@ class YouTube:
         items = list(self.pages("videos", **params))
         return self.with_channels(items)
 
-    def search(self, region, keyword, category):
-        after = datetime.now(timezone.utc) - timedelta(days=self.settings.search_days)
+    def search(self, region, keyword, category, *, days=None, order="viewCount", language=None, duration="any"):
+        after = datetime.now(timezone.utc) - timedelta(days=days if days is not None else self.settings.search_days)
         params = dict(part="snippet", type="video", q=keyword, regionCode=region,
-                      order="viewCount", maxResults=50,
+                      order=order, maxResults=50,
                       publishedAfter=after.isoformat(timespec="seconds").replace("+00:00", "Z"))
         if category != "0":
             params["videoCategoryId"] = category
+        if language: params["relevanceLanguage"]=language
+        if duration!="any": params["videoDuration"]=duration
         ids = [item.get("id", {}).get("videoId") for item in self.pages("search", **params)]
         return self.with_channels(self.hydrate([i for i in ids if i]))
 

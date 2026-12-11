@@ -12,7 +12,7 @@ from .storage import batches, observations
 class Filters(BaseModel):
     source: Literal["youtube","google_trends"] | None = None
     region: str | None = Field(None,pattern="^[A-Za-z]{2}$")
-    kind: Literal["chart","keyword","trending"] | None = None
+    kind: Literal["chart","keyword","trending","research"] | None = None
     category: str | None = Field(None,pattern="^[0-9]{1,4}$")
     query: str | None = Field(None,max_length=500)
     text: str | None = Field(None,max_length=200)
