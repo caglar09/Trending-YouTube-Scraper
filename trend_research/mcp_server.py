@@ -1,6 +1,6 @@
 """Local stdio MCP server. Never write protocol diagnostics to stdout."""
 from mcp.server.fastmcp import FastMCP
-from .activity import audited_tool
+from .activity import audited_tool,prune_activity
 
 from .analysis import derived, latest
 from .config import load_settings
@@ -225,6 +225,7 @@ def main():
     store = Store(load_settings())
     try:
         seed(store)
+        prune_activity(store)
         build_server(store).run(transport="stdio")
     finally:
         store.close()

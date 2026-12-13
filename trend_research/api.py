@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager, suppress
 import asyncio
+import json
 import time
 from typing import Literal
 
@@ -17,6 +18,7 @@ from .auth import router as auth_router, authenticated, COOKIE, CSRF_HEADER, CSR
 from .presets import seed
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, Response
+from starlette.routing import Match
 from .export import Filters, csv_data
 from .mcp_server import build_server
 from .activity import activity_scope,record,prune_activity
@@ -93,11 +95,13 @@ def create_app(settings=None):
             # Do not log the Logs page polling itself or session polling.
             if path not in ("/v1/logs","/v1/auth/session"):
                 route=request.scope.get("route")
-                operation=getattr(route,"path",None) or ("/v1/auth/login" if path=="/v1/auth/login" else "unmatched_or_denied")
+                operation=getattr(route,"path",None)
+                if not operation:
+                    operation=next((r.path for r in app.routes if getattr(r,"path",None) and r.matches(request.scope)[0]==Match.FULL),"unmatched_or_denied")
                 with activity_scope(store,actor_id,actor_name,getattr(request.state,"activity_id",None)):
                     await run_in_threadpool(lambda:record("api",request.method+" "+operation,
                         "success" if status<400 else "blocked" if status in (401,403,429) else "error",
-                        start=start,http_status=status,details=dict(request.query_params)))
+                        start=start,http_status=status,details={**dict(request.query_params),**request.path_params}))
 
     @app.get("/health")
     def health(request: Request):
@@ -160,9 +164,24 @@ def create_app(settings=None):
             start=time.monotonic()
             status=500
             identity=None
+            # Bounded temporary buffers only. Never persist these bodies.
+            request_body,response_body=bytearray(),bytearray()
+            request_overflow=response_overflow=False
+            async def track_receive():
+                nonlocal request_overflow
+                message=await receive()
+                if message["type"]=="http.request" and not request_overflow:
+                    chunk=message.get("body",b"")
+                    if len(request_body)+len(chunk)<=65536:request_body.extend(chunk)
+                    else:request_overflow=True;request_body.clear()
+                return message
             async def track_send(message):
-                nonlocal status
+                nonlocal status,response_overflow
                 if message["type"]=="http.response.start":status=message["status"]
+                elif message["type"]=="http.response.body" and identity and not response_overflow:
+                    chunk=message.get("body",b"")
+                    if len(response_body)+len(chunk)<=16384:response_body.extend(chunk)
+                    else:response_overflow=True;response_body.clear()
                 await send(message)
             if headers.get(b"origin"):
                 response=JSONResponse({"detail":"Browser origin denied"},status_code=403)
@@ -172,17 +191,32 @@ def create_app(settings=None):
                 response=JSONResponse({"detail":"Invalid MCP credentials"},status_code=401,headers={"WWW-Authenticate":"Bearer"})
             else:
                 response=None
-            with activity_scope(store,identity["id"] if identity else "anonymous",identity["name"] if identity else "Unauthenticated"):
+            with activity_scope(store,identity["id"] if identity else "anonymous",identity["name"] if identity else "Unauthenticated") as ctx:
                 try:
                     if response is not None:
                         await response(scope,receive,track_send)
                     else:
                         inner={**scope,"path":"/","raw_path":b"/","root_path":""}
-                        await app.state.mcp_app(inner,receive,track_send)
+                        await app.state.mcp_app(inner,track_receive,track_send)
                 finally:
+                    outcome="success" if status<400 else "blocked" if status in (401,403,429,503) else "error"
+                    details={}
+                    if identity:
+                        try:
+                            envelope=json.loads(request_body)
+                            if isinstance(envelope,dict):
+                                details["rpc_method"]=envelope.get("method")
+                        except (ValueError,TypeError,UnicodeError):pass
+                        if status<400:
+                            outcome=ctx.get("tool_outcome",outcome)
+                            try:
+                                result=json.loads(response_body)
+                                if isinstance(result,dict) and (result.get("error") or isinstance(result.get("result"),dict) and result["result"].get("isError")):
+                                    if outcome=="success":outcome="error"
+                            except (ValueError,TypeError,UnicodeError):pass
+                        if ctx.get("tool_name"):details["rpc_tool"]=ctx["tool_name"]
                     await run_in_threadpool(lambda:record("mcp",scope.get("method","POST")+" /mcp",
-                        "success" if status<400 else "blocked" if status in (401,403,429,503) else "error",
-                        start=start,http_status=status))
+                        outcome,start=start,http_status=status,details=details))
 
     app.mount("/mcp", MCPGateway())
     app.include_router(auth_router)

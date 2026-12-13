@@ -16,7 +16,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from .dashboard import Scope, collect_scope
-from .activity import worker_activity,record
+from .activity import worker_activity,record,activity_scope
 from .presets import available_regions, seed, sync_regions
 from .storage import runs, worker_jobs as jobs, worker_executions as executions, worker_runtime as runtime
 
@@ -288,7 +288,7 @@ def _execute_job(manager, owner, job, collect_fn, start):
     except Exception as exc:
         error = type(exc).__name__
     committed=manager.complete(owner, job, status, error, snapshot)
-    record('worker','collection','success' if status=='success' and committed else 'error',start=start,details={'phase':'finished','scope':job['scope'],'worker_id':job['id'],'run_id':job['run_id'],'trigger':'manual' if job.get('queued') else 'scheduled',**({'snapshot_id':snapshot['id'],'item_count':len(snapshot['items'])} if snapshot else {}),**({'reason':'lease_lost'} if not committed else {'reason':'quota' if 'quota' in (error or '').lower() or 'budget' in (error or '').lower() else 'provider'} if error else {})})
+    record('worker','collection','success' if status=='success' and committed else 'blocked' if committed and any(word in (error or '').lower() for word in ('quota','budget','cooldown','rate limit')) else 'error',start=start,details={'phase':'finished','scope':job['scope'],'worker_id':job['id'],'run_id':job['run_id'],'trigger':'manual' if job.get('queued') else 'scheduled',**({'snapshot_id':snapshot['id'],'item_count':len(snapshot['items'])} if snapshot else {}),**({'reason':'lease_lost'} if not committed else {'reason':'quota' if 'quota' in (error or '').lower() or 'budget' in (error or '').lower() else 'provider'} if error else {})})
     log.info("Worker %s execution %s: %s", job["id"], job["run_id"], status)
 
 
@@ -321,9 +321,13 @@ def serve(store):
     thread = Thread(target=heartbeat, daemon=True, name="worker-heartbeat")
     thread.start()
     try:
-        manager.recover(owner)
-        from .research import recover_research,run_next
-        recover_research(store)
+        with activity_scope(store,"worker-runner","Managed runner",owner):
+            record("worker","runner","info",details={"phase":"started"})
+            manager.recover(owner)
+            from .research import recover_research,run_next
+            recover_research(store)
+            record("worker","runner","info",details={"phase":"recovered"})
+            record("worker","runner","success",details={"phase":"online"})
         log.info("Managed worker online")
         seed(store)
         last_prune = 0
@@ -357,8 +361,12 @@ def serve(store):
                 else:
                     stop.wait(POLL_SECONDS)
         if lost.is_set():
+            with activity_scope(store,"worker-runner","Managed runner",owner):
+                record("worker","runner","error",details={"reason":"lease_lost"})
             raise RuntimeError("Runner lost database lease; restarting is required")
     finally:
         heartbeat_stop.set()
         thread.join()
         manager.release(owner)
+        with activity_scope(store,'worker-runner','Managed runner',owner):
+            record('worker','runner','info',details={'phase':'offline'})

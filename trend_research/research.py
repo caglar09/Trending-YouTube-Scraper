@@ -122,5 +122,5 @@ def _run_claimed(store,job,start):
             with store.engine.begin() as c:
                 c.execute(update(research_jobs).where(research_jobs.c.id==job["id"]).values(
                     status=status,finished_at=int(time.time()),snapshot_id=snapshot_id,error=error,active_key=None))
-    record('worker','research','success' if status=='success' else 'error',start=start,details={'phase':'finished','spec':job['spec'],'job_id':job['id'],'run_id':run_id,'snapshot_id':snapshot_id,'request_counts':dict(client.calls) if client else {},**({'reason':'quota' if 'budget' in (error or '').lower() or 'quota' in (error or '').lower() else 'provider'} if error else {})})
+    record('worker','research','success' if status=='success' else 'blocked' if any(word in (error or '').lower() for word in ('quota','budget','cooldown','rate limit')) else 'error',start=start,details={'phase':'finished','spec':job['spec'],'job_id':job['id'],'run_id':run_id,'snapshot_id':snapshot_id,'request_counts':dict(client.calls) if client else {},**({'reason':'quota' if 'budget' in (error or '').lower() or 'quota' in (error or '').lower() else 'provider'} if error else {})})
     return True

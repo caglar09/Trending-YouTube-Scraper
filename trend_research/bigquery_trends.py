@@ -1,5 +1,7 @@
 """Optional public BigQuery Trends dataset; conservative prepaid local byte reservations."""
 from datetime import datetime,timezone,date
+import time
+from .activity import record
 from sqlalchemy import select,update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -26,9 +28,12 @@ def bigquery_topics(store,region,kind,refresh_date,live=False):
     if not store.settings.bigquery_project:raise HTTPException(503,"BigQuery disabled; configure project and ADC")
     from google.cloud import bigquery
     client=None
+    start=time.monotonic()
+    details={'provider':'google_bigquery','endpoint':'bigquery','region':region,'kind':kind}
     try:
         client=bigquery.Client(project=store.settings.bigquery_project,location="US")
         cap=reserve_bytes(store)
+        details['bytes']=cap
         config=bigquery.QueryJobConfig(maximum_bytes_billed=cap,use_query_cache=True,
             query_parameters=[bigquery.ScalarQueryParameter("region","STRING",region),
                 bigquery.ScalarQueryParameter("day","DATE",refresh_date)])
@@ -39,8 +44,14 @@ def bigquery_topics(store,region,kind,refresh_date,live=False):
         ORDER BY rank,term,region_name,week LIMIT 500"""
         job=client.query(sql,job_config=config,retry=None,job_retry=None)
         rows=[{k:(v.isoformat() if isinstance(v,date) else v) for k,v in dict(x).items()} for x in job.result(timeout=90,retry=None,job_retry=None)]
-        return save_evidence(store,"google_bigquery",scope,rows)
-    except HTTPException:raise
-    except Exception:raise HTTPException(502,"BigQuery request failed; check ADC, dataset availability and byte limit") from None
+        saved=save_evidence(store,"google_bigquery",scope,rows)
+        record("provider","bigquery","success",start=start,details={**details,"item_count":len(rows)})
+        return saved
+    except HTTPException as exc:
+        record("provider","bigquery","blocked" if exc.status_code==429 else "error",start=start,details={**details,"reason":"quota" if exc.status_code==429 else "provider"})
+        raise
+    except Exception:
+        record("provider","bigquery","error",start=start,details={**details,"reason":"provider"})
+        raise HTTPException(502,"BigQuery request failed; check ADC, dataset availability and byte limit") from None
     finally:
         if client:client.close()

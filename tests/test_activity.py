@@ -37,7 +37,8 @@ def test_mcp_actor_provider_correlation_and_revocation(tmp_path,monkeypatch):
         provider=next(x for x in result if x["source"]=="provider")
         assert provider["correlation_id"]==tool["correlation_id"] and provider["http_status"]==200
         assert any(x["operation"]=="get_snapshot" and x["outcome"]=="error" for x in result)
-        assert any(x["operation"]=="POST /mcp" and x["http_status"]==200 for x in result)
+        assert any(x["operation"]=="POST /mcp" and x["http_status"]==200 and x["details"]["rpc_method"]=="tools/call" for x in result)
+        assert any(x["operation"]=="POST /mcp" and x["outcome"]=="error" and x["details"]["rpc_tool"]=="get_snapshot" for x in result)
         assert secret not in str(result)
         assert c.post("/v1/mcp/tokens/"+token["id"]+"/revoke",headers=CSRF).status_code==200
         assert c.delete("/v1/mcp/tokens/"+token["id"],headers=CSRF).status_code==200

@@ -32,12 +32,13 @@ ENUMS={
  "method":{"GET","POST","DELETE","PUT","PATCH","HEAD","OPTIONS"},
  "disposition":{"cache","queued","queued_or_running"},
  "phase":{"started","finished","recovered","online","offline"},
+ "rpc_method":{"initialize","notifications/initialized","notifications/cancelled","ping","tools/list","tools/call","resources/list","resources/templates/list","resources/read","prompts/list","prompts/get","completion/complete","logging/setLevel"},
  "provider":{"youtube","google_trends","google_bigquery"},
  "endpoint":{"search","videos","channels","i18nRegions","commentThreads","playlistItems","rss","bigquery"},
  "region":None,"geo":None,"regionCode":None,"language":None,"relevanceLanguage":None,
  "category":None,"videoCategoryId":None,"videoDuration":{"any","short","medium","long"},
 }
-IDS={"id","job_id","run_id","snapshot_id","worker_id","channel_id","video_id","target","channelId","videoId"}
+IDS={"id","job_id","run_id","snapshot_id","worker_id","token_id","batch_id","channel_id","video_id","target","channelId","videoId"}
 NUMBERS={"limit","offset","days","max_age_hours","cache_minutes","from_ts","to_ts","item_count","attempt","search","list","google","count","maxResults","bytes","status_code"}
 BOOLS={"live","new_only","enabled","manual","isError","has_page_token","has_query","has_text"}
 NESTED={"scope","spec","filters","request_counts"}
@@ -49,6 +50,7 @@ def safe_details(value,depth=0):
     for k,v in value.items():
         if k in TEXT_FIELDS and isinstance(v,str):
             out[k+"_length"]=len(v)
+        elif k=="rpc_tool" and isinstance(v,str) and re.fullmatch(r"[a-z_]{1,80}",v):out[k]=v
         elif k in NESTED:
             out[k]=safe_details(v,depth+1)
         elif k in BOOLS and isinstance(v,bool):out[k]=v
@@ -112,6 +114,7 @@ def audited_tool(store,remote,fn):
             bound=inspect.signature(fn).bind(*args,**kwargs)
             bound.apply_defaults()
             details=dict(bound.arguments)
+            context.get()["tool_name"]=fn.__name__
             try:
                 result=fn(*args,**kwargs)
                 if isinstance(result,dict):
@@ -120,6 +123,7 @@ def audited_tool(store,remote,fn):
                     if "disposition" in result:details["disposition"]=result["disposition"]
                     if isinstance(result.get("id"),str):details["id"]=result["id"]
                 elif isinstance(result,list):details["item_count"]=len(result)
+                context.get()["tool_outcome"]="success"
                 record("mcp",fn.__name__,"success",start=start,details=details)
                 return result
             except Exception as exc:
@@ -127,6 +131,7 @@ def audited_tool(store,remote,fn):
                 # Existing live tools convert provider HTTP errors to safe ValueErrors.
                 if isinstance(exc,ValueError) and any(word in str(exc).lower() for word in ("budget exhausted","quota exhausted","cooldown","rate limit","live collection disabled")):
                     outcome,reason="blocked","quota" if "disabled" not in str(exc).lower() else "denied"
+                context.get()["tool_outcome"]=outcome
                 record("mcp",fn.__name__,outcome,start=start,details={**details,"reason":reason})
                 raise
         if context.get() is not None:return run()
