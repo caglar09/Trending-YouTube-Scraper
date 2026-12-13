@@ -43,9 +43,9 @@ def create_app(settings=None):
                     except Exception:
                         import logging
                         logging.getLogger(__name__).warning("Activity cleanup failed")
-            cleanup=asyncio.create_task(cleanup_logs())
             server = build_server(app.state.store, remote=True)
             app.state.mcp_app = server.streamable_http_app()
+            cleanup=asyncio.create_task(cleanup_logs())
             try:
                 async with server.session_manager.run():
                     yield
