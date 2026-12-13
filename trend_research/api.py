@@ -1,4 +1,6 @@
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
+import asyncio
+import time
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -10,13 +12,15 @@ from .dashboard import router as dashboard_router
 from .worker_api import router as worker_router
 from .intelligence_api import router as intelligence_router
 from .research_api import router as research_router
-from .mcp_tokens import router as mcp_tokens_router, mcp_enabled, valid_bearer
+from .mcp_tokens import router as mcp_tokens_router, mcp_enabled, bearer_identity
 from .auth import router as auth_router, authenticated, COOKIE, CSRF_HEADER, CSRF_VALUE, LoginLimiter
 from .presets import seed
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, Response
 from .export import Filters, csv_data
 from .mcp_server import build_server
+from .activity import activity_scope,record,prune_activity
+from .activity_api import router as activity_router
 
 
 def create_app(settings=None):
@@ -31,10 +35,23 @@ def create_app(settings=None):
         app.state.login_limiter = LoginLimiter()
         try:
             await run_in_threadpool(seed, app.state.store)
+            await run_in_threadpool(prune_activity, app.state.store)
+            async def cleanup_logs():
+                while True:
+                    await asyncio.sleep(60)
+                    try:await run_in_threadpool(prune_activity,app.state.store)
+                    except Exception:
+                        import logging
+                        logging.getLogger(__name__).warning("Activity cleanup failed")
+            cleanup=asyncio.create_task(cleanup_logs())
             server = build_server(app.state.store, remote=True)
             app.state.mcp_app = server.streamable_http_app()
-            async with server.session_manager.run():
-                yield
+            try:
+                async with server.session_manager.run():
+                    yield
+            finally:
+                cleanup.cancel()
+                with suppress(asyncio.CancelledError):await cleanup
         finally:
             app.state.store.close()
 
@@ -45,16 +62,42 @@ def create_app(settings=None):
     async def protect_api(request: Request, call_next):
         store = request.app.state.store
         path = request.url.path
-        if store.settings.auth_password and path.startswith("/v1/") and not path.startswith("/v1/auth/"):
-            if not await run_in_threadpool(authenticated, store, request.cookies.get(COOKIE)):
-                return JSONResponse({"detail":"Sign in required"},status_code=401,headers={"Cache-Control":"no-store"})
-            if request.method not in ("GET","HEAD","OPTIONS") and (
-                request.headers.get(CSRF_HEADER) != CSRF_VALUE or request.headers.get("sec-fetch-site") == "cross-site"):
-                return JSONResponse({"detail":"Cross-site request denied"},status_code=403)
-        response = await call_next(request)
-        if path.startswith("/v1/"):
-            response.headers["Cache-Control"] = "no-store"
-        return response
+        if not path.startswith("/v1/"):
+            return await call_next(request)
+        start=time.monotonic()
+        actor_id,actor_name="anonymous","Unauthenticated"
+        status=500
+        try:
+            if store.settings.auth_password and not path.startswith("/v1/auth/"):
+                if not await run_in_threadpool(authenticated,store,request.cookies.get(COOKIE)):
+                    status=401
+                    return JSONResponse({"detail":"Sign in required"},status_code=401,headers={"Cache-Control":"no-store"})
+                actor_id,actor_name="dashboard-admin",store.settings.auth_user
+                if request.method not in ("GET","HEAD","OPTIONS") and (
+                    request.headers.get(CSRF_HEADER)!=CSRF_VALUE or request.headers.get("sec-fetch-site")=="cross-site"):
+                    status=403
+                    return JSONResponse({"detail":"Cross-site request denied"},status_code=403)
+            elif store.settings.auth_password and await run_in_threadpool(authenticated,store,request.cookies.get(COOKIE)):
+                actor_id,actor_name="dashboard-admin",store.settings.auth_user
+            elif not store.settings.auth_password:
+                actor_id,actor_name="embedded","Unauthenticated embedded API"
+            with activity_scope(store,actor_id,actor_name) as ctx:
+                request.state.activity_id=ctx["correlation_id"]
+                response=await call_next(request)
+            status=response.status_code
+            if path=="/v1/auth/login" and status==200:
+                actor_id,actor_name="dashboard-admin",store.settings.auth_user
+            response.headers["Cache-Control"]="no-store"
+            return response
+        finally:
+            # Do not log the Logs page polling itself or session polling.
+            if path not in ("/v1/logs","/v1/auth/session"):
+                route=request.scope.get("route")
+                operation=getattr(route,"path",None) or ("/v1/auth/login" if path=="/v1/auth/login" else "unmatched_or_denied")
+                with activity_scope(store,actor_id,actor_name,getattr(request.state,"activity_id",None)):
+                    await run_in_threadpool(lambda:record("api",request.method+" "+operation,
+                        "success" if status<400 else "blocked" if status in (401,403,429) else "error",
+                        start=start,http_status=status,details=dict(request.query_params)))
 
     @app.get("/health")
     def health(request: Request):
@@ -111,22 +154,35 @@ def create_app(settings=None):
 
     class MCPGateway:
         async def __call__(self, scope, receive, send):
-            # Reject browser origins: this endpoint is for bearer-authenticated AI clients.
             headers=dict(scope.get("headers",[]))
             store=app.state.store
             auth=headers.get(b"authorization",b"")
+            start=time.monotonic()
+            status=500
+            identity=None
+            async def track_send(message):
+                nonlocal status
+                if message["type"]=="http.response.start":status=message["status"]
+                await send(message)
             if headers.get(b"origin"):
                 response=JSONResponse({"detail":"Browser origin denied"},status_code=403)
             elif not auth and not await run_in_threadpool(mcp_enabled,store):
                 response=JSONResponse({"detail":"MCP disabled"},status_code=503)
-            elif not await run_in_threadpool(valid_bearer,store,auth):
-                response=JSONResponse({"detail":"Invalid MCP credentials"},status_code=401,
-                                      headers={"WWW-Authenticate":"Bearer"})
+            elif not (identity:=await run_in_threadpool(bearer_identity,store,auth)):
+                response=JSONResponse({"detail":"Invalid MCP credentials"},status_code=401,headers={"WWW-Authenticate":"Bearer"})
             else:
-                # Mounted app routes at "/" regardless of external prefix.
-                inner={**scope,"path":"/","raw_path":b"/","root_path":""}
-                return await app.state.mcp_app(inner,receive,send)
-            await response(scope,receive,send)
+                response=None
+            with activity_scope(store,identity["id"] if identity else "anonymous",identity["name"] if identity else "Unauthenticated"):
+                try:
+                    if response is not None:
+                        await response(scope,receive,track_send)
+                    else:
+                        inner={**scope,"path":"/","raw_path":b"/","root_path":""}
+                        await app.state.mcp_app(inner,receive,track_send)
+                finally:
+                    await run_in_threadpool(lambda:record("mcp",scope.get("method","POST")+" /mcp",
+                        "success" if status<400 else "blocked" if status in (401,403,429,503) else "error",
+                        start=start,http_status=status))
 
     app.mount("/mcp", MCPGateway())
     app.include_router(auth_router)
@@ -135,6 +191,7 @@ def create_app(settings=None):
     app.include_router(intelligence_router)
     app.include_router(research_router)
     app.include_router(mcp_tokens_router)
+    app.include_router(activity_router)
     return app
 
 

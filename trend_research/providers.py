@@ -16,14 +16,24 @@ class BudgetExhausted(ProviderError):
 
 
 def request(session, url, params, *, attempts=3, before_attempt=lambda: None, on_throttle=None, youtube=False):
-    # Do not expose requests exceptions or response URLs: they may contain the API key.
+    # Import lazily: storage depends on provider exceptions.
+    from .activity import record
+    endpoint=url.rsplit("/",1)[-1]
+    details={**params,"provider":"youtube" if youtube else "google_trends","endpoint":endpoint}
+    # The logger strictly allowlists metadata; API keys and free-text queries are not persisted.
     for attempt in range(attempts):
-        before_attempt()
+        start=time.monotonic()
+        try:
+            before_attempt()
+        except BudgetExhausted:
+            record("provider",endpoint,"blocked",start=start,details={**details,"attempt":attempt+1,"reason":"quota"})
+            raise
         try:
             response = session.get(url, params=params, timeout=(5, 20))
             status = response.status_code
         except requests.RequestException:
             status = 0
+        record("provider",endpoint,"success" if status==200 else "blocked" if status in (403,429) else "error",start=start,http_status=status or None,details={**details,"attempt":attempt+1,**({"reason":"network"} if status==0 else {})})
         if status == 200:
             return response
         # Do not retry explicit quota/rate-limit rejection. Persist a cooldown

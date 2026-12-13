@@ -152,6 +152,23 @@ revoked_mcp_tokens = Table("revoked_mcp_tokens", metadata,
     Column("revoked_at", Integer, nullable=False))
 
 
+activity_logs = Table("activity_logs", metadata,
+    Column("id", String(36), primary_key=True),
+    Column("created_at", BigInteger, nullable=False),
+    Column("source", String(16), nullable=False),
+    Column("operation", String(160), nullable=False),
+    Column("actor_id", String(100), nullable=False),
+    Column("actor_name", String(100), nullable=False),
+    Column("correlation_id", String(36), nullable=False),
+    Column("outcome", String(12), nullable=False),
+    Column("duration_ms", Integer),
+    Column("http_status", Integer),
+    Column("details", JSON, nullable=False))
+Index("ix_activity_time", activity_logs.c.created_at, activity_logs.c.id)
+Index("ix_activity_source_time", activity_logs.c.source, activity_logs.c.created_at)
+Index("ix_activity_actor_time", activity_logs.c.actor_id, activity_logs.c.created_at)
+
+
 class Store:
     def __init__(self, settings):
         self.settings = settings
@@ -258,6 +275,7 @@ class Store:
     def prune(self):
         cutoff = self.cutoff()
         with self.engine.begin() as c:
+            c.execute(delete(activity_logs).where(activity_logs.c.created_at<=int(time.time()*1000)-7*86400000))
             c.execute(delete(google_minute_budget).where(google_minute_budget.c.minute<int(time.time())//60-2))
             c.execute(delete(provider_cooldown).where(provider_cooldown.c.until<=int(time.time())))
             c.execute(delete(auth_sessions).where(auth_sessions.c.expires_at <= int(time.time())))

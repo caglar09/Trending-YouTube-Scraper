@@ -45,12 +45,12 @@ def mcp_enabled(store):
         return c.execute(select(mcp_tokens.c.id).limit(1)).scalar() is not None
 
 
-def valid_bearer(store, authorization):
+def bearer_identity(store, authorization):
     if not authorization.startswith(b"Bearer ") or len(authorization) > 4096:
         return False
     secret = authorization[7:]
     if legacy_configured(store) and hmac.compare_digest(secret, store.settings.mcp_token.encode()):
-        return True
+        return {"id":"legacy-env","name":"Environment token"}
     try:
         value = secret.decode("ascii")
     except UnicodeDecodeError:
@@ -58,8 +58,13 @@ def valid_bearer(store, authorization):
     if not re.fullmatch(r"trm_[A-Za-z0-9_-]{43}", value):
         return False
     with store.engine.connect() as c:
-        return c.execute(select(mcp_tokens.c.id).where(
-            mcp_tokens.c.digest == token_digest(value))).scalar_one_or_none() is not None
+        row=c.execute(select(mcp_tokens.c.id,mcp_tokens.c.name).where(
+            mcp_tokens.c.digest == token_digest(value))).mappings().one_or_none()
+        return dict(row) if row else None
+
+
+def valid_bearer(store,authorization):
+    return bool(bearer_identity(store,authorization))
 
 
 def require_admin(request, *, write=False):
