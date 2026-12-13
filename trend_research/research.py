@@ -10,6 +10,7 @@ from sqlalchemy import select, update, insert, func
 from sqlalchemy.exc import IntegrityError
 from fastapi import HTTPException
 from .storage import research_jobs, batches
+from .activity import worker_activity,record
 from .providers import YouTube, ProviderError, BudgetExhausted
 from .presets import available_regions
 
@@ -94,6 +95,11 @@ def run_next(store):
         job=dict(row)
         if c.execute(update(research_jobs).where(research_jobs.c.id==job["id"],research_jobs.c.status=="queued").values(status="running")).rowcount!=1:
             return False
+    with worker_activity(store,'research',job['id'],details={'spec':job['spec'],'job_id':job['id']}) as start:
+        return _run_claimed(store,job,start)
+
+
+def _run_claimed(store,job,start):
     spec=ResearchSpec.model_validate(job["spec"])
     client=None
     run_id=store.start()
@@ -116,4 +122,5 @@ def run_next(store):
             with store.engine.begin() as c:
                 c.execute(update(research_jobs).where(research_jobs.c.id==job["id"]).values(
                     status=status,finished_at=int(time.time()),snapshot_id=snapshot_id,error=error,active_key=None))
+    record('worker','research','success' if status=='success' else 'blocked' if any(word in (error or '').lower() for word in ('quota','budget','cooldown','rate limit')) else 'error',start=start,details={'phase':'finished','spec':job['spec'],'job_id':job['id'],'run_id':run_id,'snapshot_id':snapshot_id,'request_counts':dict(client.calls) if client else {},**({'reason':'quota' if 'budget' in (error or '').lower() or 'quota' in (error or '').lower() else 'provider'} if error else {})})
     return True

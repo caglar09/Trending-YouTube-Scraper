@@ -16,6 +16,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from .dashboard import Scope, collect_scope
+from .activity import worker_activity,record,activity_scope
 from .presets import available_regions, seed, sync_regions
 from .storage import runs, worker_jobs as jobs, worker_executions as executions, worker_runtime as runtime
 
@@ -266,6 +267,11 @@ def validate_scope(settings, scope, store=None):
 
 
 def execute_job(manager, owner, job, collect_fn=collect_scope):
+    with worker_activity(manager.store,job.get('name','Collection worker'),job['id'],job['run_id'],{'scope':job['scope'],'trigger':'manual' if job.get('queued') else 'scheduled'}) as start:
+        return _execute_job(manager,owner,job,collect_fn,start)
+
+
+def _execute_job(manager, owner, job, collect_fn, start):
     snapshot = None
     error = None
     status = "failed"
@@ -281,7 +287,8 @@ def execute_job(manager, owner, job, collect_fn=collect_scope):
         error = str(exc.detail)[:500]
     except Exception as exc:
         error = type(exc).__name__
-    manager.complete(owner, job, status, error, snapshot)
+    committed=manager.complete(owner, job, status, error, snapshot)
+    record('worker','collection','success' if status=='success' and committed else 'blocked' if committed and any(word in (error or '').lower() for word in ('quota','budget','cooldown','rate limit')) else 'error',start=start,details={'phase':'finished','scope':job['scope'],'worker_id':job['id'],'run_id':job['run_id'],'trigger':'manual' if job.get('queued') else 'scheduled',**({'snapshot_id':snapshot['id'],'item_count':len(snapshot['items'])} if snapshot else {}),**({'reason':'lease_lost'} if not committed else {'reason':'quota' if 'quota' in (error or '').lower() or 'budget' in (error or '').lower() else 'provider'} if error else {})})
     log.info("Worker %s execution %s: %s", job["id"], job["run_id"], status)
 
 
@@ -314,9 +321,13 @@ def serve(store):
     thread = Thread(target=heartbeat, daemon=True, name="worker-heartbeat")
     thread.start()
     try:
-        manager.recover(owner)
-        from .research import recover_research,run_next
-        recover_research(store)
+        with activity_scope(store,"worker-runner","Managed runner",owner):
+            record("worker","runner","info",details={"phase":"started"})
+            manager.recover(owner)
+            from .research import recover_research,run_next
+            recover_research(store)
+            record("worker","runner","info",details={"phase":"recovered"})
+            record("worker","runner","success",details={"phase":"online"})
         log.info("Managed worker online")
         seed(store)
         last_prune = 0
@@ -329,7 +340,9 @@ def serve(store):
             if store.settings.country_presets and store.settings.api_key and manager.now() - last_region_sync >= 86400:
                 last_region_sync = manager.now()
                 try:
-                    sync_regions(store)
+                    with worker_activity(store,'region_sync') as start:
+                        sync_regions(store)
+                        record('worker','region_sync','success',start=start,details={'phase':'finished'})
                 except Exception as exc:
                     log.warning("Region catalog refresh failed: %s", type(exc).__name__)
             job = manager.claim(owner)
@@ -340,14 +353,20 @@ def serve(store):
                     last_channel_tracking=manager.now()
                     try:
                         from .research_evidence import track_channels
-                        track_channels(store)
+                        with worker_activity(store,'channel_tracking') as start:
+                            track_channels(store)
+                            record('worker','channel_tracking','success',start=start,details={'phase':'finished'})
                     except Exception as exc:
                         log.warning("Channel tracking failed: %s",type(exc).__name__)
                 else:
                     stop.wait(POLL_SECONDS)
         if lost.is_set():
+            with activity_scope(store,"worker-runner","Managed runner",owner):
+                record("worker","runner","error",details={"reason":"lease_lost"})
             raise RuntimeError("Runner lost database lease; restarting is required")
     finally:
         heartbeat_stop.set()
         thread.join()
         manager.release(owner)
+        with activity_scope(store,'worker-runner','Managed runner',owner):
+            record('worker','runner','info',details={'phase':'offline'})
